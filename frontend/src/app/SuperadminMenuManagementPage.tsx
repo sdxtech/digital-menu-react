@@ -34,7 +34,7 @@ import {
   formatRecipeVersion,
   formatVersionedRecipeName,
 } from '../lib/recipe-version'
-import { formatUnitLabel, unitOfMeasuresOptions } from '../lib/unit-of-measures'
+import { formatUnitLabel } from '../lib/unit-of-measures'
 import SuperadminGroupByManagement from './SuperadminGroupByManagement'
 import { getRecipeSalesRecommendation } from '../components/RecipeSalesRecommendation'
 import RecipeFoodCostSetting from '../components/RecipeFoodCostSetting'
@@ -1639,6 +1639,10 @@ const SuperadminMenuManagementPage = () => {
   const [rawMaterialSearchInput, setRawMaterialSearchInput] = useState('')
   const [rawMaterialSearch, setRawMaterialSearch] = useState('')
   const [rawMaterialModalOpen, setRawMaterialModalOpen] = useState(false)
+  const [rawMaterialUnitOptions, setRawMaterialUnitOptions] = useState<string[]>([])
+  const [rawMaterialUnitsLoading, setRawMaterialUnitsLoading] = useState(false)
+  const [rawMaterialUnitsError, setRawMaterialUnitsError] = useState('')
+  const [rawMaterialUnitsRetry, setRawMaterialUnitsRetry] = useState(0)
   const [editingRawMaterialId, setEditingRawMaterialId] = useState<
     string | null
   >(null)
@@ -2551,6 +2555,34 @@ const SuperadminMenuManagementPage = () => {
     }
   }
 
+  useEffect(() => {
+    if (!rawMaterialModalOpen || !accessToken) return
+    let cancelled = false
+    const fetchUnits = async () => {
+      setRawMaterialUnitsLoading(true)
+      setRawMaterialUnitsError('')
+      setRawMaterialUnitOptions([])
+      try {
+        const data = await apiFetch<string[]>(
+          '/raw-materials/unit-options',
+          undefined,
+          accessToken,
+        )
+        if (!cancelled) setRawMaterialUnitOptions((data ?? []).filter(Boolean))
+      } catch (error) {
+        if (!cancelled) {
+          setRawMaterialUnitsError(
+            error instanceof Error ? error.message : 'Failed to load SR UOM options.',
+          )
+        }
+      } finally {
+        if (!cancelled) setRawMaterialUnitsLoading(false)
+      }
+    }
+    void fetchUnits()
+    return () => { cancelled = true }
+  }, [accessToken, rawMaterialModalOpen, rawMaterialUnitsRetry])
+
   const openCreateRawMaterial = () => {
     setEditingRawMaterialId(null)
     setRawMaterialForm(emptyRawMaterialForm)
@@ -3247,6 +3279,7 @@ const SuperadminMenuManagementPage = () => {
                   </label>
                   <select
                     value={rawMaterialForm.unitOfMeasures}
+                    disabled={rawMaterialUnitsLoading}
                     onChange={(event) =>
                       updateRawMaterialForm(
                         'unitOfMeasures',
@@ -3255,13 +3288,31 @@ const SuperadminMenuManagementPage = () => {
                     }
                     className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-3 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
                   >
-                    <option value="">Select a unit</option>
-                    {unitOfMeasuresOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
+                    <option value="">{rawMaterialUnitsLoading ? 'Loading SR UOM...' : 'Select a unit'}</option>
+                    {rawMaterialForm.unitOfMeasures &&
+                    !rawMaterialUnitOptions.includes(rawMaterialForm.unitOfMeasures) ? (
+                      <option value={rawMaterialForm.unitOfMeasures}>
+                        {formatUnitLabel(rawMaterialForm.unitOfMeasures)}
+                      </option>
+                    ) : null}
+                    {rawMaterialUnitOptions.map((code) => (
+                      <option key={code} value={code}>
+                        {formatUnitLabel(code)}
                       </option>
                     ))}
                   </select>
+                  {rawMaterialUnitsError ? (
+                    <div role="alert" className="mt-2 text-xs text-red-600">
+                      {rawMaterialUnitsError}
+                      <button
+                        type="button"
+                        className="ml-2 underline"
+                        onClick={() => setRawMaterialUnitsRetry((value) => value + 1)}
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               </div>
 
