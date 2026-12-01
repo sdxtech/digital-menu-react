@@ -42,6 +42,9 @@ export type RawMaterialVendorPriceUpsertInput = RawMaterialUpsertInput & {
 };
 
 type ListRawMaterialsQuery = {
+  conversionStatus?: 'with' | 'without';
+  priceStatus?: 'with' | 'without';
+  sort?: 'newest' | 'name-asc' | 'name-desc';
   catalog?: boolean;
   useReferencePrices?: boolean;
   page: number;
@@ -359,6 +362,99 @@ export class RawMaterialsService {
       filter.productCodeNormalized = { $in: siteMaterials };
     }
 
+    const conditions: Record<string, unknown>[] = [];
+    if (query.conversionStatus) {
+      const validRule = (prod: string, sr: string, factor: string) => ({
+        $and: [
+          { $ne: [{ $trim: { input: { $ifNull: [prod, ''] } } }, ''] },
+          { $ne: [{ $trim: { input: { $ifNull: [sr, ''] } } }, ''] },
+          {
+            $gt: [
+              {
+                $convert: {
+                  input: factor,
+                  to: 'double',
+                  onError: 0,
+                  onNull: 0,
+                },
+              },
+              0,
+            ],
+          },
+        ],
+      });
+      const hasConversion = {
+        $or: [
+          validRule(
+            '$baseUnitOfMeasures',
+            '$unitOfMeasures',
+            '$conversionFactor',
+          ),
+          {
+            $anyElementTrue: [
+              {
+                $map: {
+                  input: { $ifNull: ['$specificConversions', []] },
+                  as: 'rule',
+                  in: validRule(
+                    '$$rule.prodUomCode',
+                    '$$rule.srUomCode',
+                    '$$rule.conversionFactor',
+                  ),
+                },
+              },
+            ],
+          },
+        ],
+      };
+      conditions.push({
+        $expr:
+          query.conversionStatus === 'with'
+            ? hasConversion
+            : { $not: [hasConversion] },
+      });
+    }
+    if (query.priceStatus) {
+      const pairs = await this.rawMaterialVendorPriceModel
+        .aggregate<{
+          _id: { code: string; unit: string };
+        }>([
+          { $match: { price: { $gt: 0 } } },
+          {
+            $group: {
+              _id: {
+                code: '$productCodeNormalized',
+                unit: '$unitOfMeasuresNormalized',
+              },
+            },
+          },
+        ])
+        .exec();
+      const codesByUnit = new Map<string, string[]>();
+      for (const {
+        _id: { code, unit },
+      } of pairs) {
+        if (!code || !unit) continue;
+        const codes = codesByUnit.get(unit) ?? [];
+        codes.push(code);
+        codesByUnit.set(unit, codes);
+      }
+      const priced = Array.from(codesByUnit, ([unit, codes]) => ({
+        productCodeNormalized: { $in: codes },
+        unitOfMeasures: new RegExp(`^\\s*${this.escapeRegExp(unit)}\\s*$`, 'i'),
+      }));
+      conditions.push(
+        priced.length
+          ? query.priceStatus === 'with'
+            ? { $or: priced }
+            : { $nor: priced }
+          : query.priceStatus === 'with'
+            ? { _id: { $in: [] } }
+            : {},
+      );
+    }
+    if (conditions.length) filter.$and = conditions;
+
     const sourceSites =
       query.catalog && query.site?.trim()
         ? query.useReferencePrices
@@ -384,14 +480,31 @@ export class RawMaterialsService {
     ) => {
       const page = this.rawMaterialModel
         .find(pageFilter)
-        .sort(nameWildcard ? { createdAt: -1, _id: -1 } : { createdAt: -1 })
+        .sort(
+          query.sort === 'name-asc'
+            ? { name: 1, productCode: 1, _id: 1 }
+            : query.sort === 'name-desc'
+              ? { name: -1, productCode: 1, _id: 1 }
+              : nameWildcard
+                ? { createdAt: -1, _id: -1 }
+                : { createdAt: -1 },
+        )
         .skip(offset)
         .limit(limit);
+      if (query.sort === 'name-asc' || query.sort === 'name-desc') {
+        page.collation({ locale: 'en', strength: 2 });
+      }
       if (nameWildcard && filter.name) page.maxTimeMS(3000);
       return page.lean();
     };
     const findRankedPage = async () => {
-      if (!nameWildcard || !query.catalog || !siteKeys.length) {
+      if (
+        !nameWildcard ||
+        !query.catalog ||
+        !siteKeys.length ||
+        query.sort === 'name-asc' ||
+        query.sort === 'name-desc'
+      ) {
         return findPage(filter, skip, query.limit);
       }
 

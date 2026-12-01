@@ -1,6 +1,6 @@
 import LoadingTableBody from '../components/LoadingTableBody'
 import PageHeading from '../components/PageHeading'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import TablePagination from '../components/TablePagination'
 import ActionButton from '../components/ActionButton'
 import { apiFetch } from '../lib/api'
@@ -252,6 +252,10 @@ const SuperadminUnitOfMeasuresPage = () => {
     [],
   )
   const [conversions, setConversions] = useState<UnitConversion[]>([])
+  const materialRequestId = useRef(0)
+  const [conversionStatus, setConversionStatus] = useState('')
+  const [priceStatus, setPriceStatus] = useState('')
+  const [materialSort, setMaterialSort] = useState('newest')
   const [rawMaterials, setRawMaterials] = useState<RawMaterial[]>([])
   const [selectedRawMaterialIds, setSelectedRawMaterialIds] = useState<
     string[]
@@ -414,6 +418,7 @@ const SuperadminUnitOfMeasuresPage = () => {
 
   const fetchSpecificConversions = useCallback(
     async (page = 1, limit = DEFAULT_LIMIT, searchValue = search) => {
+      const requestId = ++materialRequestId.current
       if (!accessToken) {
         setRawMaterialMeta((prev) => ({
           ...prev,
@@ -428,15 +433,25 @@ const SuperadminUnitOfMeasuresPage = () => {
         const params = new URLSearchParams()
         params.set('page', String(page))
         params.set('limit', String(limit))
+        if (conversionStatus) params.set('conversionStatus', conversionStatus)
+        if (priceStatus) params.set('priceStatus', priceStatus)
+        params.set('sort', materialSort)
         if (searchValue.trim()) params.set('search', searchValue.trim())
 
-        const data = await apiFetch<{
+        type MaterialPage = {
           items: RawMaterialApi[]
           total: number
           page: number
           limit: number
           totalPages?: number
-        }>(`/raw-materials?${params.toString()}`, undefined, accessToken)
+        }
+        let data = await apiFetch<MaterialPage>(`/raw-materials?${params.toString()}`, undefined, accessToken)
+        const lastPage = Math.max(1, Math.ceil(data.total / limit))
+        if (page > lastPage) {
+          params.set('page', String(lastPage))
+          data = await apiFetch<MaterialPage>(`/raw-materials?${params.toString()}`, undefined, accessToken)
+        }
+        if (requestId !== materialRequestId.current) return
         const mapped = (data.items ?? [])
           .map(mapRawMaterial)
           .filter((item) => item.id)
@@ -452,6 +467,7 @@ const SuperadminUnitOfMeasuresPage = () => {
           error: '',
         })
       } catch (error) {
+        if (requestId !== materialRequestId.current) return
         setRawMaterials([])
         setRawMaterialMeta((prev) => ({
           ...prev,
@@ -463,7 +479,7 @@ const SuperadminUnitOfMeasuresPage = () => {
         }))
       }
     },
-    [accessToken, search],
+    [accessToken, search, conversionStatus, priceStatus, materialSort],
   )
 
   const fetchUnitOptions = useCallback(async () => {
@@ -734,9 +750,7 @@ const SuperadminUnitOfMeasuresPage = () => {
         accessToken,
       )
       const mapped = mapRawMaterial(updated)
-      setRawMaterials((items) =>
-        items.map((item) => (item.id === mapped.id ? mapped : item)),
-      )
+      await fetchSpecificConversions(rawMaterialMeta.page, rawMaterialMeta.limit, search)
       setSpecificConversionForm({
         productCode: mapped.productCode,
         name: mapped.name,
@@ -953,9 +967,7 @@ const SuperadminUnitOfMeasuresPage = () => {
         accessToken,
       )
       const mapped = mapRawMaterial(updated)
-      setRawMaterials((items) =>
-        items.map((item) => (item.id === mapped.id ? mapped : item)),
-      )
+      await fetchSpecificConversions(rawMaterialMeta.page, rawMaterialMeta.limit, search)
       if (
         editingSpecificRawMaterialId === rawMaterial.id &&
         editingSpecificRuleKey === ruleKey
@@ -1101,6 +1113,44 @@ const SuperadminUnitOfMeasuresPage = () => {
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {activeTab === 'specific-conversions' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    {
+                      label: 'Specific conversion', value: conversionStatus,
+                      update: setConversionStatus,
+                      options: [['', 'All conversions'], ['without', 'Without conversion'], ['with', 'With conversion']],
+                    },
+                    {
+                      label: 'Vendor price', value: priceStatus, update: setPriceStatus,
+                      options: [['', 'All prices'], ['with', 'With price'], ['without', 'Without price']],
+                    },
+                    {
+                      label: 'Sort by', value: materialSort, update: setMaterialSort,
+                      options: [['newest', 'Sort: Newest first'], ['name-asc', 'Name A-Z'], ['name-desc', 'Name Z-A']],
+                    },
+                  ].map((filter) => (
+                    <label key={filter.label} className="text-xs text-primary">
+                      <select
+                        aria-label={filter.label}
+                        className="rounded-md border border-border bg-white px-3 py-2 text-sm"
+                        value={filter.value}
+                        onChange={(event) => {
+                          setSelectedRawMaterialIds([])
+                          setEditingSpecificRawMaterialId(null)
+                          setEditingSpecificRuleKey(null)
+                          setSpecificConversionForm(emptySpecificConversionForm)
+                          setFormError('')
+                          setMessage('')
+                          filter.update(event.target.value)
+                        }}
+                      >
+                        {filter.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              )}
               <input
                 type="search"
                 value={searchInput}
@@ -1137,7 +1187,13 @@ const SuperadminUnitOfMeasuresPage = () => {
             </div>
           </div>
 
-          <div className="grid gap-6 p-5 xl:grid-cols-[minmax(320px,380px)_1fr]">
+          <div
+            className={`grid gap-6 p-5 ${
+              activeTab === 'specific-conversions'
+                ? 'lg:grid-cols-[minmax(320px,380px)_1fr]'
+                : 'xl:grid-cols-[minmax(320px,380px)_1fr]'
+            }`}
+          >
             <div className="rounded-md border border-border bg-background p-4">
               <h2 className="text-sm font-semibold">
                 {activeTab === 'units'
