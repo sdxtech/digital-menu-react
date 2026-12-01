@@ -28,6 +28,18 @@ export class ListRawMaterialsQueryDto {
   searchMode?: 'name-wildcard';
 
   @IsOptional()
+  @IsIn(['with', 'without'])
+  conversionStatus?: 'with' | 'without';
+
+  @IsOptional()
+  @IsIn(['with', 'without'])
+  priceStatus?: 'with' | 'without';
+
+  @IsOptional()
+  @IsIn(['newest', 'name-asc', 'name-desc'])
+  sort?: 'newest' | 'name-asc' | 'name-desc';
+
+  @IsOptional()
   @IsString()
   site?: string;
 }
