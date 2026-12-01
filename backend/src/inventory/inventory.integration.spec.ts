@@ -211,6 +211,59 @@ integration('Inventory MongoDB transactions', () => {
   });
 
   const activate = () => inventory.activate('S001', [line], actor);
+
+  it('combines dashboard data across sites while keeping units and movement sources distinct', async () => {
+    expect(await inventory.dashboardStock(undefined)).toMatchObject({
+      active: false,
+      items: [],
+    });
+    await activate();
+    await inventory.activate('S002', [{ ...line, quantity: 20 }], actor);
+    await entries.create({
+      site: 'S002',
+      sourceKey: 'receipt:all-sites',
+      kind: 'receipt',
+      actor: 'Storekeeper',
+      occurredAt: new Date('2026-11-18T12:00:00Z'),
+      lines: [
+        { ...line, name: 'Rice', quantity: 3 },
+        { ...line, name: 'Rice', quantity: 7, unitOfMeasures: 'PCS' },
+      ],
+    });
+    const stock = await inventory.dashboardStock(undefined);
+    expect(stock.active).toBe(true);
+    expect(
+      stock.items
+        .map(({ unitOfMeasures, quantity }) => [unitOfMeasures, quantity])
+        .sort(),
+    ).toEqual([
+      ['KG', 33],
+      ['PCS', 7],
+    ]);
+    expect(await inventory.dashboardStock('S001')).toMatchObject({
+      items: [expect.objectContaining({ unitOfMeasures: 'KG', quantity: 10 })],
+    });
+    const query = {
+      ...new InventoryQueryDto(),
+      from: '2026-11-18',
+      to: '2026-11-18',
+    };
+    expect((await inventory.dashboardTrend(undefined, query)).items).toEqual([
+      { productCode: 'IT001', unitOfMeasures: 'PCS', stockIn: 7, stockOut: 0 },
+      { productCode: 'IT001', unitOfMeasures: 'KG', stockIn: 3, stockOut: 0 },
+    ]);
+    const itemQuery = { ...query, productCode: 'IT001', unitOfMeasures: 'PCS' };
+    expect(await inventory.dashboardTrend(undefined, itemQuery)).toMatchObject({
+      totals: { stockIn: 7, stockOut: 0 },
+    });
+    expect(
+      await inventory.dashboardHistory(undefined, itemQuery),
+    ).toMatchObject({
+      total: 1,
+      items: [expect.objectContaining({ site: 'S002', unitOfMeasures: 'PCS' })],
+    });
+  });
+
   it('lets superadmin add new opening items once while preserving activation and existing balances', async () => {
     await activate();
     const original = await inventory.status('S001');
