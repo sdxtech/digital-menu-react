@@ -35,6 +35,10 @@ export class ListRecipesQueryDto {
   strictSite?: 'true' | 'false';
 
   @IsOptional()
+  @IsIn(['true', 'false'])
+  multiVersionOnly?: 'true' | 'false';
+
+  @IsOptional()
   @IsIn(['draft', 'active'])
   status?: 'draft' | 'active';
 
