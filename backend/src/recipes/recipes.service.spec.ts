@@ -1908,6 +1908,7 @@ describe('RecipesService site visibility', () => {
       const older = new Types.ObjectId();
       const unrelated = new Types.ObjectId();
       const listQuery = mockRecipeList(recipeModel);
+      listQuery.lean.mockResolvedValue([]);
       recipeModel.find.mockReturnValueOnce(
         mockRecipeQuery([
           { _id: latest, versionGroupId: ' S116 ', name: 'Nasi Putih' },
@@ -1917,6 +1918,7 @@ describe('RecipesService site visibility', () => {
             : []),
         ]),
       );
+      recipeModel.find.mockReturnValueOnce(mockRecipeQuery([]));
 
       await service.findAll(
         {
@@ -1954,8 +1956,60 @@ describe('RecipesService site visibility', () => {
       };
       expect(recipeModel.find).toHaveBeenNthCalledWith(2, filteredQuery);
       expect(recipeModel.countDocuments).toHaveBeenCalledWith(filteredQuery);
-      expect(listQuery.skip).toHaveBeenCalledWith(1);
+      expect(listQuery.skip).toHaveBeenCalledWith(0);
       expect(listQuery.limit).toHaveBeenCalledWith(1);
+    },
+  );
+
+  it.each([1, 2])(
+    'keeps recipe groups together with newest versions first on page %s',
+    async (page) => {
+      const { recipeModel, service } = makeService();
+      const recipes = [
+        { _id: new Types.ObjectId(), recipeCode: 'S116', version: undefined },
+        { _id: new Types.ObjectId(), versionGroupId: 'S116', version: 2 },
+        { _id: new Types.ObjectId(), versionGroupId: 'S116', version: 10 },
+        { _id: new Types.ObjectId(), recipeCode: 'S117', version: 1 },
+        { _id: new Types.ObjectId(), versionGroupId: 'S117', version: 2 },
+      ];
+      const expectedOrder = [
+        recipes[2],
+        recipes[1],
+        recipes[0],
+        recipes[4],
+        recipes[3],
+      ];
+      const expectedPage = expectedOrder.slice((page - 1) * 3, page * 3);
+      const listQuery = mockRecipeList(
+        recipeModel,
+        [...expectedPage].reverse(),
+      );
+      recipeModel.find
+        .mockReturnValueOnce(mockRecipeQuery(recipes))
+        .mockReturnValueOnce(mockRecipeQuery(recipes));
+      recipeModel.countDocuments.mockResolvedValue(5);
+
+      const result = await service.findAll(
+        { multiVersionOnly: 'true', page, limit: 3 },
+        undefined,
+        true,
+      );
+
+      expect(result.items.map((item) => String(item._id))).toEqual(
+        expectedPage.map((item) => String(item._id)),
+      );
+      expect(result.total).toBe(5);
+      expect(result.totalPages).toBe(2);
+      expect(listQuery.skip).toHaveBeenCalledWith(0);
+      expect(recipeModel.find).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          $and: [
+            expect.any(Object),
+            { _id: { $in: expectedPage.map((item) => String(item._id)) } },
+          ],
+        }),
+      );
     },
   );
 
