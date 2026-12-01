@@ -513,15 +513,49 @@ export class RecipesService {
     const limit = query.limit ?? 50;
     const skip = (page - 1) * limit;
 
+    let orderedPageIds: string[] | undefined;
+    if (query.multiVersionOnly === 'true') {
+      const matchingVersions = await this.recipeModel
+        .find(filter)
+        .select('_id version versionGroupId recipeCode')
+        .lean();
+      matchingVersions.sort(
+        (a, b) =>
+          this.getRecipeVersionGroupId(a).localeCompare(
+            this.getRecipeVersionGroupId(b),
+            'en',
+            { numeric: true },
+          ) ||
+          this.normalizeRecipeVersion(b.version) -
+            this.normalizeRecipeVersion(a.version) ||
+          String(a._id).localeCompare(String(b._id)),
+      );
+      orderedPageIds = matchingVersions
+        .slice(skip, skip + limit)
+        .map((recipe) => String(recipe._id));
+    }
+
+    const pageFilter = orderedPageIds
+      ? { $and: [filter, { _id: { $in: orderedPageIds } }] }
+      : filter;
     const [items, total] = await Promise.all([
       this.recipeModel
-        .find(filter)
+        .find(pageFilter)
         .sort({ createdAt: -1 })
-        .skip(skip)
+        .skip(orderedPageIds ? 0 : skip)
         .limit(limit)
         .lean(),
       this.recipeModel.countDocuments(filter),
     ]);
+
+    if (orderedPageIds) {
+      const positions = new Map(orderedPageIds.map((id, index) => [id, index]));
+      items.sort(
+        (a, b) =>
+          (positions.get(String(a._id)) ?? 0) -
+          (positions.get(String(b._id)) ?? 0),
+      );
+    }
 
     const needsSync = items.some(
       (item) => item.approvalStatus === 'approved' && item.status !== 'active',
