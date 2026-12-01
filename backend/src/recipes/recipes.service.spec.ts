@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import { mkdtemp, unlink, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Types } from 'mongoose';
 
 type TestIngredient = Record<string, unknown> & {
   conversionMultiplier?: number;
@@ -1898,6 +1899,65 @@ describe('RecipesService site visibility', () => {
       expect.objectContaining(expected),
     );
   });
+
+  it.each([true, false])(
+    'filters by version group before pagination (older version exists: %s)',
+    async (hasOlderVersion) => {
+      const { recipeModel, service } = makeService();
+      const latest = new Types.ObjectId();
+      const older = new Types.ObjectId();
+      const unrelated = new Types.ObjectId();
+      const listQuery = mockRecipeList(recipeModel);
+      recipeModel.find.mockReturnValueOnce(
+        mockRecipeQuery([
+          { _id: latest, versionGroupId: ' S116 ', name: 'Nasi Putih' },
+          { _id: unrelated, recipeCode: 'S117', name: 'Nasi Putih' },
+          ...(hasOlderVersion
+            ? [{ _id: older, recipeCode: 'S116', isActive: false }]
+            : []),
+        ]),
+      );
+
+      await service.findAll(
+        {
+          multiVersionOnly: 'true',
+          approvalStatus: 'approved',
+          search: 'Nasi',
+          siteFilter: 'SITE-001',
+          page: 2,
+          limit: 1,
+        },
+        'SITE-001',
+        true,
+      );
+
+      expect(recipeModel.find).toHaveBeenNthCalledWith(1, {
+        $or: [{ approvalStatus: 'approved' }, { site: 'SITE-001' }],
+        deletedAt: { $exists: false },
+        isDraft: { $ne: true },
+      });
+      const filteredQuery = {
+        $and: [
+          { site: 'SITE-001' },
+          { _id: { $in: hasOlderVersion ? [latest, older] : [] } },
+          {
+            $or: [
+              { recipeCode: /Nasi/i },
+              { name: /Nasi/i },
+              { category: /Nasi/i },
+            ],
+          },
+        ],
+        approvalStatus: 'approved',
+        deletedAt: { $exists: false },
+        isDraft: { $ne: true },
+      };
+      expect(recipeModel.find).toHaveBeenNthCalledWith(2, filteredQuery);
+      expect(recipeModel.countDocuments).toHaveBeenCalledWith(filteredQuery);
+      expect(listQuery.skip).toHaveBeenCalledWith(1);
+      expect(listQuery.limit).toHaveBeenCalledWith(1);
+    },
+  );
 
   it('filters approved recipes by their origin site', async () => {
     const { recipeModel, service } = makeService();

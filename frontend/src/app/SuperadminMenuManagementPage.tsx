@@ -15,6 +15,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ChangeEvent,
 } from 'react'
@@ -1594,6 +1595,8 @@ const SuperadminMenuManagementPage = () => {
   const [approvalStatus, setApprovalStatus] = useState<'' | ApprovalStatus>('')
   const [recipeCategory, setRecipeCategory] = useState('')
   const [recipeSite, setRecipeSite] = useState('')
+  const [multiVersionOnly, setMultiVersionOnly] = useState(false)
+  const recipeListRequest = useRef(0)
   const { sites: recipeSites, error: recipeSiteError } = useRecipeSiteOptions(accessToken)
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   const [selectedRecipeVendorPricesByProductKey, setSelectedRecipeVendorPricesByProductKey] =
@@ -1829,6 +1832,7 @@ const SuperadminMenuManagementPage = () => {
 
   const fetchRecipes = useCallback(
     async (page = 1, limit = DEFAULT_LIMIT, searchValue = recipeSearch) => {
+      const request = ++recipeListRequest.current
       if (!accessToken) {
         setRecipeMeta((prev) => ({
           ...prev,
@@ -1848,6 +1852,7 @@ const SuperadminMenuManagementPage = () => {
         if (approvalStatus) params.set('approvalStatus', approvalStatus)
         if (recipeCategory) params.set('category', recipeCategory)
         if (recipeSite) params.set('siteFilter', recipeSite)
+        if (multiVersionOnly) params.set('multiVersionOnly', 'true')
 
         const data = await apiFetch<{
           items?: Recipe[]
@@ -1856,6 +1861,8 @@ const SuperadminMenuManagementPage = () => {
           limit?: number
           totalPages?: number
         }>(`/recipes?${params.toString()}`, undefined, accessToken)
+
+        if (request !== recipeListRequest.current) return
 
         const total = data.total ?? 0
         const nextLimit = data.limit ?? limit
@@ -1870,6 +1877,8 @@ const SuperadminMenuManagementPage = () => {
           error: '',
         })
       } catch (error) {
+        if (request !== recipeListRequest.current) return
+
         const message =
           error instanceof Error ? error.message : 'Failed to load recipe data.'
         setRecipes([])
@@ -1880,7 +1889,7 @@ const SuperadminMenuManagementPage = () => {
         }))
       }
     },
-    [accessToken, approvalStatus, recipeCategory, recipeSearch, recipeStatus, recipeSite],
+    [accessToken, approvalStatus, multiVersionOnly, recipeCategory, recipeSearch, recipeStatus, recipeSite],
   )
 
   const fetchCategories = useCallback(
@@ -2184,7 +2193,7 @@ const SuperadminMenuManagementPage = () => {
       setSelectedRecipeId((current) =>
         current === getRecipeKey(recipe) ? null : current,
       )
-      fetchRecipes(recipeMeta.page, recipeMeta.limit, recipeSearch).catch(
+      fetchRecipes(multiVersionOnly ? 1 : recipeMeta.page, recipeMeta.limit, recipeSearch).catch(
         () => null,
       )
       fetchRecipeCategories().catch(() => null)
@@ -3673,7 +3682,20 @@ const SuperadminMenuManagementPage = () => {
             </div>
             <button
               type="button"
+              aria-pressed={multiVersionOnly}
               onClick={() => {
+                setMultiVersionOnly((current) => !current)
+                setRecipeMeta((prev) => ({ ...prev, page: 1 }))
+                setSelectedRecipeId(null)
+              }}
+              className="h-10 rounded-lg border border-border bg-white px-3 py-2 text-xs font-medium text-primary hover:border-primary aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-white"
+            >
+              Multi-version only
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMultiVersionOnly(false)
                 setRecipeStatus('')
                 setApprovalStatus('')
                 setRecipeCategory('')
@@ -3718,7 +3740,7 @@ const SuperadminMenuManagementPage = () => {
                 </tr>
               </thead>
               <LoadingTableBody
-                key={JSON.stringify([recipeMeta.page, recipeSearch, recipeStatus, approvalStatus, recipeCategory, recipeSite])}
+                key={JSON.stringify([recipeMeta.page, recipeSearch, recipeStatus, approvalStatus, recipeCategory, recipeSite, multiVersionOnly])}
                 loading={recipeMeta.loading}
                 columns={12}
                 rowCount={recipes.length}
