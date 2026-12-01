@@ -1,5 +1,133 @@
 import { RawMaterialsService } from './raw-materials.service';
 
+describe('RawMaterialsService name wildcard search', () => {
+  const productCodes = (items: unknown[]) =>
+    (items as { productCode: string }[]).map((item) => item.productCode);
+
+  const materials = [
+    { name: 'RED BIG', productCode: 'IT001' },
+    { name: 'Red  Big', productCode: 'IT002' },
+    { name: 'Fresh red extra big chili', productCode: 'IT003' },
+    { name: 'Redbig chilli', productCode: 'IT004' },
+    { name: 'Big red', productCode: 'IT005' },
+    { name: 'Red (big)?', productCode: 'IT006' },
+    { name: 'Other', productCode: 'IT-RED-BIG' },
+    { name: 'Red big outside catalogue', productCode: 'OTHER' },
+  ];
+
+  const makeService = () => {
+    type Filter = { name?: RegExp; productCode?: RegExp; $or?: Filter[] };
+    const matches = (
+      item: (typeof materials)[number],
+      filter: Filter,
+    ): boolean =>
+      (!filter.name || filter.name.test(item.name)) &&
+      (!filter.productCode || filter.productCode.test(item.productCode)) &&
+      (!filter.$or || filter.$or.some((branch) => matches(item, branch)));
+    const sort = jest.fn();
+    const model = {
+      find: (filter: Filter) => ({
+        sort: (order: unknown) => {
+          sort(order);
+          return {
+            skip: (skip: number) => ({
+              limit: (limit: number) => ({
+                maxTimeMS: jest.fn(),
+                lean: () =>
+                  Promise.resolve(
+                    materials
+                      .filter((item) => matches(item, filter))
+                      .slice(skip, skip + limit),
+                  ),
+              }),
+            }),
+          };
+        },
+      }),
+      countDocuments: (filter: Filter) =>
+        Object.assign(
+          Promise.resolve(
+            materials.filter((item) => matches(item, filter)).length,
+          ),
+          {
+            maxTimeMS: jest.fn(),
+          },
+        ),
+    };
+    return {
+      sort,
+      service: new RawMaterialsService(
+        model as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      ),
+    };
+  };
+
+  it.each([
+    ['red big', ['IT001', 'IT002', 'IT003', 'IT004', 'IT006']],
+    ['  red ** big  ', ['IT001', 'IT002', 'IT003', 'IT004', 'IT006']],
+    ['chili', ['IT003']],
+    ['chil*li', ['IT004']],
+    ['(big)?', ['IT006']],
+    ['', materials.slice(0, 7).map((item) => item.productCode)],
+    [' ** ', materials.slice(0, 7).map((item) => item.productCode)],
+  ])('matches %j against IT names only', async (search, expected) => {
+    const { service } = makeService();
+    const result = await service.findAll({
+      page: 1,
+      limit: 10,
+      catalog: true,
+      search,
+      searchMode: 'name-wildcard',
+    });
+    expect(productCodes(result.items)).toEqual(expected);
+  });
+
+  it('returns all wildcard results across pages in a stable order', async () => {
+    const { service, sort } = makeService();
+    const pages = await Promise.all(
+      [1, 2, 3].map((page) =>
+        service.findAll({
+          page,
+          limit: 2,
+          catalog: true,
+          search: 'red big',
+          searchMode: 'name-wildcard',
+        }),
+      ),
+    );
+    pages.forEach((result, index) => {
+      expect(result).toMatchObject({
+        page: index + 1,
+        total: 5,
+        totalPages: 3,
+      });
+    });
+    expect(pages.flatMap((result) => productCodes(result.items))).toEqual([
+      'IT001',
+      'IT002',
+      'IT003',
+      'IT004',
+      'IT006',
+    ]);
+    expect(sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
+  });
+
+  it('preserves literal name and product code search when no mode is set', async () => {
+    const { service, sort } = makeService();
+    const query = { page: 1, limit: 10, catalog: true };
+    const name = await service.findAll({ ...query, search: 'red big' });
+    const code = await service.findAll({ ...query, search: 'red-big' });
+    const literal = await service.findAll({ ...query, search: 'red*big' });
+    expect(productCodes(name.items)).toEqual(['IT001']);
+    expect(productCodes(code.items)).toEqual(['IT-RED-BIG']);
+    expect(literal.total).toBe(0);
+    expect(sort).toHaveBeenCalledWith({ createdAt: -1 });
+  });
+});
+
 describe('RawMaterialsService specific conversions', () => {
   const makeService = (rawMaterials: unknown[]) => {
     const lean = jest.fn().mockResolvedValue(rawMaterials);

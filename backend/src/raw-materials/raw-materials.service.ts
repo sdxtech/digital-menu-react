@@ -47,6 +47,7 @@ type ListRawMaterialsQuery = {
   page: number;
   limit: number;
   search?: string;
+  searchMode?: 'name-wildcard';
   site?: string;
 };
 
@@ -329,7 +330,16 @@ export class RawMaterialsService {
         ? await this.resolveSiteNormalizedValues(query.site)
         : [];
     if (hasSiteScope || query.catalog) filter.productCode = /^IT/i;
-    if (query.search?.trim()) {
+    const nameWildcard = query.searchMode === 'name-wildcard';
+    if (nameWildcard) {
+      const terms = (query.search ?? '').split(/[\s*]+/).filter(Boolean);
+      if (terms.length) {
+        filter.name = new RegExp(
+          terms.map((term) => this.escapeRegExp(term)).join('[\\s\\S]*'),
+          'i',
+        );
+      }
+    } else if (query.search?.trim()) {
       const text = query.search.trim();
       filter.$or = [
         { name: new RegExp(this.escapeRegExp(text), 'i') },
@@ -349,16 +359,6 @@ export class RawMaterialsService {
       filter.productCodeNormalized = { $in: siteMaterials };
     }
 
-    const skip = (query.page - 1) * query.limit;
-    const [items, total] = await Promise.all([
-      this.rawMaterialModel
-        .find(filter)
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(query.limit)
-        .lean(),
-      this.rawMaterialModel.countDocuments(filter),
-    ]);
     const sourceSites =
       query.catalog && query.site?.trim()
         ? query.useReferencePrices
@@ -373,6 +373,77 @@ export class RawMaterialsService {
         ? [this.siteNormalizedKeys(query.site.trim(), '')]
         : [];
     const siteKeys = sourceKeys.flat();
+    const skip = (query.page - 1) * query.limit;
+    const matchingCount = this.rawMaterialModel.countDocuments(filter);
+    if (nameWildcard && filter.name) matchingCount.maxTimeMS(3000);
+
+    const findPage = (
+      pageFilter: Record<string, unknown>,
+      offset: number,
+      limit: number,
+    ) => {
+      const page = this.rawMaterialModel
+        .find(pageFilter)
+        .sort(nameWildcard ? { createdAt: -1, _id: -1 } : { createdAt: -1 })
+        .skip(offset)
+        .limit(limit);
+      if (nameWildcard && filter.name) page.maxTimeMS(3000);
+      return page.lean();
+    };
+    const findRankedPage = async () => {
+      if (!nameWildcard || !query.catalog || !siteKeys.length) {
+        return findPage(filter, skip, query.limit);
+      }
+
+      const pricedPairs = await this.rawMaterialVendorPriceModel
+        .aggregate<{ _id: { code: string; unit: string } }>([
+          { $match: { siteNormalized: { $in: siteKeys }, price: { $gt: 0 } } },
+          {
+            $group: {
+              _id: {
+                code: '$productCodeNormalized',
+                unit: '$unitOfMeasuresNormalized',
+              },
+            },
+          },
+        ])
+        .option({ maxTimeMS: 10000 })
+        .exec();
+
+      const codesByUnit = new Map<string, string[]>();
+      for (const pair of pricedPairs) {
+        const { code, unit } = pair._id;
+        if (!code || !unit) continue;
+        const codes = codesByUnit.get(unit);
+        if (codes) codes.push(code);
+        else codesByUnit.set(unit, [code]);
+      }
+      const pricedConditions = Array.from(codesByUnit, ([unit, codes]) => ({
+        productCodeNormalized: { $in: codes },
+        unitOfMeasures: new RegExp(`^\\s*${this.escapeRegExp(unit)}\\s*$`, 'i'),
+      }));
+      if (!pricedConditions.length) return findPage(filter, skip, query.limit);
+
+      const pricedFilter = { ...filter, $or: pricedConditions };
+      const priced = await findPage(pricedFilter, skip, query.limit);
+      if (priced.length === query.limit) return priced;
+
+      // If the offset passed the last priced item, skip the remainder in the unpriced group.
+      const unpricedOffset =
+        priced.length || !skip
+          ? 0
+          : skip -
+            (await this.rawMaterialModel
+              .countDocuments(pricedFilter)
+              .maxTimeMS(3000));
+      const unpriced = await findPage(
+        { ...filter, $nor: pricedConditions },
+        Math.max(0, unpricedOffset),
+        query.limit - priced.length,
+      );
+      return [...priced, ...unpriced];
+    };
+    const [items, total] = await Promise.all([findRankedPage(), matchingCount]);
     const vendorPrices =
       query.catalog && items.length && siteKeys.length
         ? await this.rawMaterialVendorPriceModel
