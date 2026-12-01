@@ -114,6 +114,11 @@ export class RawMaterialsController {
       limit: query.limit ?? 20,
       search: query.search,
       ...(query.searchMode ? { searchMode: query.searchMode } : {}),
+      ...(query.conversionStatus
+        ? { conversionStatus: query.conversionStatus }
+        : {}),
+      ...(query.priceStatus ? { priceStatus: query.priceStatus } : {}),
+      ...(query.sort ? { sort: query.sort } : {}),
       site,
       ...(query.catalog === 'true' ? { catalog: true } : {}),
       ...(query.catalog === 'true' &&
