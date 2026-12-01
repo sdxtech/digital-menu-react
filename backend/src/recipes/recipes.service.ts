@@ -452,6 +452,33 @@ export class RecipesService {
 
     await this.backfillMissingRecipeCodes();
 
+    if (query.multiVersionOnly === 'true') {
+      const versionScope =
+        query.strictSite === 'true'
+          ? this.buildSiteFilter(site)
+          : this.buildVisibilityFilter(site);
+      const versions = await this.recipeModel
+        .find({
+          ...versionScope,
+          deletedAt: { $exists: false },
+          isDraft: { $ne: true },
+        })
+        .select('_id recipeCode versionGroupId')
+        .lean();
+      const idsByGroup = new Map<string, Types.ObjectId[]>();
+      for (const version of versions) {
+        const groupId = this.getRecipeVersionGroupId(version);
+        const ids = idsByGroup.get(groupId) ?? [];
+        ids.push(version._id);
+        idsByGroup.set(groupId, ids);
+      }
+
+      const matchingIds = Array.from(idsByGroup.values()).flatMap((ids) =>
+        ids.length > 1 ? ids : [],
+      );
+      andFilters.push({ _id: { $in: matchingIds } });
+    }
+
     if (query.search?.trim()) {
       const text = query.search.trim();
       andFilters.push({
@@ -3319,10 +3346,7 @@ export class RecipesService {
 
     const parentRecipeId = String(baseRecipe._id);
     const baseVersion = this.normalizeRecipeVersion(baseRecipe.version);
-    const versionGroupId =
-      baseRecipe.versionGroupId?.trim() ||
-      baseRecipe.recipeCode?.trim() ||
-      parentRecipeId;
+    const versionGroupId = this.getRecipeVersionGroupId(baseRecipe);
 
     if (
       baseRecipe.version !== baseVersion ||
@@ -3357,6 +3381,18 @@ export class RecipesService {
       versionGroupId,
       parentRecipeId,
     };
+  }
+
+  private getRecipeVersionGroupId(recipe: {
+    _id: Types.ObjectId;
+    versionGroupId?: string;
+    recipeCode?: string;
+  }): string {
+    return (
+      recipe.versionGroupId?.trim() ||
+      recipe.recipeCode?.trim() ||
+      String(recipe._id)
+    );
   }
 
   private normalizeRecipeVersion(value?: number): number {
@@ -3547,7 +3583,7 @@ export class RecipesService {
     if (Array.isArray(site)) {
       const sites = site
         .map((item) => this.normalizeSite(item))
-        .filter(Boolean);
+        .filter((item): item is string => Boolean(item));
       return { site: { $in: sites } };
     }
     const normalizedSite = this.normalizeSite(site);
