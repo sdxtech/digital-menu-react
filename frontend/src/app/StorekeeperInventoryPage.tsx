@@ -12,7 +12,7 @@ type InventoryFeatureFlag = {
 
 const StorekeeperInventoryPage = ({ dashboard = false }: { dashboard?: boolean }) => {
   const { accessToken, user } = useAuth()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const isSuperadmin = user?.role === 'superadmin'
   const requiresFeatureFlag = user?.role === 'storekeeper'
   const isConfiguration = !dashboard && isSuperadmin && searchParams.get('view') === 'configuration'
@@ -27,7 +27,9 @@ const StorekeeperInventoryPage = ({ dashboard = false }: { dashboard?: boolean }
   const [selectedSite, setSelectedSite] = useState(() => searchParams.get('site') ?? '')
   const [sites, setSites] = useState<Array<{ code: string; name: string }>>([])
   const [sitesError, setSitesError] = useState('')
-  const site = isSuperadmin ? selectedSite : (user?.site ?? '')
+  const site = isSuperadmin
+    ? (dashboard ? searchParams.get('site') ?? '' : selectedSite)
+    : (user?.site ?? '')
 
   useEffect(() => {
     if (!isSuperadmin || isConfiguration || !accessToken) return
@@ -127,11 +129,21 @@ const StorekeeperInventoryPage = ({ dashboard = false }: { dashboard?: boolean }
     <label className="block space-y-1 text-sm">
       <span className="font-medium">Site</span>
       <select
-        value={selectedSite}
-        onChange={(event) => setSelectedSite(event.target.value)}
+        value={site}
+        onChange={(event) => {
+          const value = event.target.value
+          if (!dashboard) {
+            setSelectedSite(value)
+            return
+          }
+          const nextParams = new URLSearchParams(searchParams)
+          if (value) nextParams.set('site', value)
+          else nextParams.delete('site')
+          setSearchParams(nextParams, { replace: true })
+        }}
         className="w-full rounded-md border border-border bg-surface px-3 py-2"
       >
-        <option value="">Select a site...</option>
+        <option value="">{dashboard ? 'All Sites' : 'Select a site...'}</option>
         {sites.map((option) => (
           <option key={option.code} value={option.code}>
             {option.code} — {option.name}
@@ -243,6 +255,7 @@ const StorekeeperInventoryPage = ({ dashboard = false }: { dashboard?: boolean }
             <InventoryDashboard
               key={site}
               site={site}
+              allSites={isSuperadmin && !site}
               accessToken={accessToken}
               siteSelector={siteSelector}
               showSiteLabel={user?.role !== 'storekeeper'}

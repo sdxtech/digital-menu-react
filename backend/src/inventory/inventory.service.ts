@@ -50,10 +50,10 @@ type Balance = InventoryLine;
 
 // Older issues stored completion time. Their batch reference contains the original MPR date.
 function productionDatedMovements(
-  site: string,
+  site: string | undefined,
 ): import('mongoose').PipelineStage[] {
   return [
-    { $match: { site } },
+    ...(site === undefined ? [] : [{ $match: { site } }]),
     {
       $set: {
         occurredAt: {
@@ -1002,12 +1002,15 @@ export class InventoryService {
     };
   }
 
-  async dashboardStock(site: string) {
-    const status = await this.status(site);
+  async dashboardStock(site: string | undefined) {
+    const status =
+      site === undefined
+        ? { active: Boolean(await this.states.exists({})), activatedAt: null }
+        : await this.status(site);
     if (!status.active) return { ...status, items: [] };
 
     const items = await this.entries.aggregate<Balance>([
-      { $match: { site } },
+      ...(site === undefined ? [] : [{ $match: { site } }]),
       { $sort: { occurredAt: 1, _id: 1 } },
       { $unwind: '$lines' },
       {
@@ -1030,22 +1033,36 @@ export class InventoryService {
     return { ...status, items };
   }
 
-  private dashboardItem(query: InventoryDashboardQueryDto) {
+  private dashboardItem(
+    query: InventoryDashboardQueryDto,
+    site: string | undefined,
+  ) {
     const code = query.productCode?.trim();
     if (!code) throw new BadRequestException('Select an inventory item.');
-    return { 'lines.productCode': inventoryCode(code) };
+    return {
+      'lines.productCode': inventoryCode(code),
+      ...(site === undefined && query.unitOfMeasures !== undefined
+        ? { 'lines.unitOfMeasures': query.unitOfMeasures }
+        : {}),
+    };
   }
 
-  async dashboardHistory(site: string, query: InventoryDashboardQueryDto) {
+  async dashboardHistory(
+    site: string | undefined,
+    query: InventoryDashboardQueryDto,
+  ) {
     return this.history(
       site,
       { ...query, search: undefined, view: 'lines' },
       false,
-      this.dashboardItem(query),
+      this.dashboardItem(query, site),
     );
   }
 
-  async dashboardTrend(site: string, query: InventoryDashboardQueryDto) {
+  async dashboardTrend(
+    site: string | undefined,
+    query: InventoryDashboardQueryDto,
+  ) {
     const from = query.from?.slice(0, 10);
     const to = query.to?.slice(0, 10);
     const days = (Date.parse(to ?? '') - Date.parse(from ?? '')) / 86400000 + 1;
@@ -1054,7 +1071,9 @@ export class InventoryService {
     }
 
     const lineFilter =
-      query.productCode !== undefined ? this.dashboardItem(query) : undefined;
+      query.productCode !== undefined
+        ? this.dashboardItem(query, site)
+        : undefined;
     const groupBy =
       query.productCode !== undefined
         ? {
@@ -1064,17 +1083,20 @@ export class InventoryService {
               timezone: 'Asia/Jakarta',
             },
           }
-        : '$lines.productCode';
+        : site === undefined
+          ? { code: '$lines.productCode', unit: '$lines.unitOfMeasures' }
+          : '$lines.productCode';
     type MovementTotals = { stockIn: number; stockOut: number };
-    type MovementRow = MovementTotals & { _id: string };
     const [result] = await this.entries.aggregate<{
-      rows: MovementRow[];
+      rows: Array<
+        MovementTotals & { _id: string | { code: string; unit: string } }
+      >;
       totals: MovementTotals[];
     }>([
       ...productionDatedMovements(site),
       {
         $match: {
-          site,
+          ...(site === undefined ? {} : { site }),
           kind: { $ne: 'opening' },
           occurredAt: {
             $gte: new Date(`${from}T00:00:00+07:00`),
@@ -1130,7 +1152,12 @@ export class InventoryService {
         points: [],
         totals,
         items: rows.map((row) => ({
-          productCode: row._id,
+          ...(typeof row._id === 'string'
+            ? { productCode: row._id }
+            : {
+                productCode: row._id.code,
+                unitOfMeasures: row._id.unit,
+              }),
           stockIn: roundInventory(row.stockIn),
           stockOut: roundInventory(row.stockOut),
         })),
@@ -1229,12 +1256,12 @@ export class InventoryService {
   }
 
   async history(
-    site: string,
+    site: string | undefined,
     query: InventoryQueryDto,
     receiptsOnly = false,
     exactItem?: Record<string, string>,
   ) {
-    const filter: Record<string, unknown> = { site };
+    const filter: Record<string, unknown> = site === undefined ? {} : { site };
     if (receiptsOnly) filter.kind = 'receipt';
     if (query.from && query.to && query.from > query.to)
       throw new BadRequestException('Start date must not be after end date.');
@@ -1293,12 +1320,19 @@ export class InventoryService {
         .map((entry) => new Types.ObjectId(entry.reference));
       const receipts = receiptIds.length
         ? await this.entries
-            .find({ site, kind: 'receipt', _id: { $in: receiptIds } })
-            .select({ reference: 1 })
+            .find({
+              ...(site === undefined ? {} : { site }),
+              kind: 'receipt',
+              _id: { $in: receiptIds },
+            })
+            .select({ site: 1, reference: 1 })
             .lean()
         : [];
       const poById = new Map(
-        receipts.map((entry) => [String(entry._id), entry.reference]),
+        receipts.map((entry) => [
+          `${entry.site}:${String(entry._id)}`,
+          entry.reference,
+        ]),
       );
       const items = rows.map((entry) => {
         const parts =
@@ -1307,6 +1341,7 @@ export class InventoryService {
         return {
           _id: String(entry._id),
           lineIndex: entry.lineIndex,
+          ...(site === undefined ? { site: entry.site } : {}),
           kind: entry.kind,
           occurredAt: entry.occurredAt,
           createdAt: entry.createdAt,
@@ -1319,7 +1354,7 @@ export class InventoryService {
             entry.kind === 'receipt'
               ? entry.reference
               : entry.kind === 'receipt-reversal'
-                ? poById.get(entry.reference ?? '')
+                ? poById.get(`${entry.site}:${entry.reference ?? ''}`)
                 : undefined,
           productionCode:
             code && !Types.ObjectId.isValid(code) ? code : undefined,

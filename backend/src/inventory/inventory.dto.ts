@@ -158,4 +158,9 @@ export class InventoryDashboardQueryDto extends InventoryQueryDto {
   @IsString()
   @MaxLength(100)
   productCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  unitOfMeasures?: string;
 }
