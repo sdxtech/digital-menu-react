@@ -213,6 +213,7 @@ const ChefCreateMenu = ({
     resubmitRecipe,
     importRecipesFromExcel,
     searchRawMaterials,
+    searchRawMaterialsPage,
   } = useChefData()
   const { accessToken, user } = useAuth()
 
@@ -307,6 +308,8 @@ const ChefCreateMenu = ({
   ])
 
   const [rawMaterialOptions, setRawMaterialOptions] = useState<RawMaterial[]>([])
+  const [nextRawMaterialPage, setNextRawMaterialPage] = useState<number | null>(null)
+  const [loadingMoreRawMaterials, setLoadingMoreRawMaterials] = useState(false)
   const [rawMaterialsLoading, setRawMaterialsLoading] = useState(false)
   const [rawMaterialsError, setRawMaterialsError] = useState('')
   const rawMaterialCacheRef = useRef<Map<string, RawMaterial>>(new Map())
@@ -342,6 +345,7 @@ const ChefCreateMenu = ({
 
   const searchTimeoutRef = useRef<number | null>(null)
   const searchRequestRef = useRef(0)
+  const nameSearchRef = useRef<{ query: string; pending: boolean } | null>(null)
   const isMountedRef = useRef(true)
   const baseRecipeRef = useRef<BaseRecipe | null>(null)
 
@@ -609,6 +613,13 @@ const ChefCreateMenu = ({
 
   useEffect(() => {
     const requestId = ++searchRequestRef.current
+    if (searchTimeoutRef.current !== null) window.clearTimeout(searchTimeoutRef.current)
+    ingredientInputRef.current = null
+    setActiveIngredientDropdownId(null)
+    nameSearchRef.current = null
+    setNextRawMaterialPage(null)
+    setLoadingMoreRawMaterials(false)
+    setRawMaterialOptions([])
     if ((isCorporateChef || isSuperadmin) && !rawMaterialSite) {
       setRawMaterialOptions([])
       setRawMaterialsLoading(false)
@@ -1052,7 +1063,8 @@ const ChefCreateMenu = ({
 
   const scheduleRawMaterialSearch = (
     query: string,
-    target?: { rowId: string; field: 'productCode' | 'name' },
+    field: 'productCode' | 'name',
+    rowId?: string,
   ) => {
     if (searchTimeoutRef.current !== null) {
       window.clearTimeout(searchTimeoutRef.current)
@@ -1060,34 +1072,40 @@ const ChefCreateMenu = ({
 
     const requestId = ++searchRequestRef.current
     const trimmed = query.trim()
+    nameSearchRef.current = field === 'name' ? { query: trimmed, pending: false } : null
+    setNextRawMaterialPage(null)
+    setLoadingMoreRawMaterials(false)
     setRawMaterialOptions([])
     setRawMaterialsLoading(true)
     setRawMaterialsError('')
-    const targetMeta = trimmed && target ? { ...target } : null
     const delay = trimmed ? 200 : 0
     const fetchLimit = trimmed ? 40 : 10
 
     searchTimeoutRef.current = window.setTimeout(async () => {
       try {
-        const results = await searchRawMaterials(
-          trimmed,
-          fetchLimit,
-          rawMaterialSite,
-        )
+        const page = field === 'name'
+          ? await searchRawMaterialsPage(trimmed, {
+              limit: 10,
+              site: rawMaterialSite,
+              searchMode: 'name-wildcard',
+            })
+          : null
+        const results = page?.items ?? await searchRawMaterials(trimmed, fetchLimit, rawMaterialSite)
         if (!isMountedRef.current || searchRequestRef.current !== requestId) {
           return
         }
         cacheRawMaterials(results)
         const ranked = rankRawMaterials(trimmed, results)
-        setRawMaterialOptions(ranked.slice(0, 10))
+        setRawMaterialOptions(page ? ranked : ranked.slice(0, 10))
+        setNextRawMaterialPage(page && page.page < page.totalPages ? page.page + 1 : null)
         setRawMaterialsLoading(false)
 
-        if (targetMeta) {
+        if (trimmed && rowId) {
           setIngredientRows((prev) =>
             prev.map((row) => {
-              if (row.id !== targetMeta.rowId) return row
+              if (row.id !== rowId) return row
               const matched =
-                targetMeta.field === 'productCode'
+                field === 'productCode'
                   ? results.find(
                       (item) =>
                         normalizeValue(item.productCode) ===
@@ -1113,6 +1131,39 @@ const ChefCreateMenu = ({
     }, delay)
   }
 
+  const loadMoreRawMaterials = async () => {
+    const search = nameSearchRef.current
+    if (!search || search.pending || nextRawMaterialPage === null) return
+
+    search.pending = true
+    setLoadingMoreRawMaterials(true)
+    setRawMaterialsError('')
+    try {
+      const page = await searchRawMaterialsPage(search.query, {
+        limit: 10,
+        page: nextRawMaterialPage,
+        site: rawMaterialSite,
+        searchMode: 'name-wildcard',
+      })
+      if (!isMountedRef.current || nameSearchRef.current !== search) return
+      cacheRawMaterials(page.items)
+      const ranked = rankRawMaterials(search.query, page.items)
+      setRawMaterialOptions((current) => {
+        const ids = new Set(current.map((item) => item.id))
+        return [...current, ...ranked.filter((item) => !ids.has(item.id))]
+      })
+      setNextRawMaterialPage(page.page < page.totalPages ? page.page + 1 : null)
+    } catch (error) {
+      if (!isMountedRef.current || nameSearchRef.current !== search) return
+      setRawMaterialsError(error instanceof Error ? error.message : 'Failed to load raw materials.')
+    } finally {
+      if (isMountedRef.current && nameSearchRef.current === search) {
+        search.pending = false
+        setLoadingMoreRawMaterials(false)
+      }
+    }
+  }
+
   const handleIngredientInputChange = <K extends keyof IngredientRow>(
     id: string,
     field: K,
@@ -1125,20 +1176,26 @@ const ChefCreateMenu = ({
       (field === 'productCode' || field === 'name') &&
       typeof value === 'string'
     ) {
-      scheduleRawMaterialSearch(value, { rowId: id, field })
+      scheduleRawMaterialSearch(value, field, id)
     }
   }
 
-  const handleRawMaterialFocus = (row: IngredientRow, input: HTMLInputElement) => {
+  const handleRawMaterialFocus = (
+    row: IngredientRow,
+    input: HTMLInputElement,
+    field: 'productCode' | 'name',
+  ) => {
     if (row.ingredientType !== 'IT') return
     setActiveIngredientDropdownId(row.id)
     ingredientInputRef.current = input
-    scheduleRawMaterialSearch(input.value)
+    scheduleRawMaterialSearch(input.value, field)
   }
 
-  const handleRawMaterialBlur = (input: HTMLInputElement) => {
+  const handleRawMaterialBlur = (input: HTMLInputElement, nextFocus: EventTarget | null) => {
+    if (nextFocus instanceof Node && ingredientDropdownRef.current?.contains(nextFocus)) return
     window.setTimeout(() => {
-      if (ingredientInputRef.current !== input) return
+      if (ingredientInputRef.current !== input || document.activeElement === input) return
+      nameSearchRef.current = null
       setActiveIngredientDropdownId(null)
       ingredientInputRef.current = null
     }, 150)
@@ -1203,6 +1260,8 @@ const ChefCreateMenu = ({
   ])
 
   const selectRawMaterialForRow = (rowId: string, material: RawMaterial) => {
+    ++searchRequestRef.current
+    nameSearchRef.current = null
     setIngredientRows((prev) =>
       prev.map((row) => (
         row.id === rowId ? applyRawMaterialToRow(row, material) : row
@@ -2235,8 +2294,8 @@ const ChefCreateMenu = ({
                             event.target.value,
                           )
                         }
-                        onFocus={(event) => handleRawMaterialFocus(row, event.currentTarget)}
-                        onBlur={(event) => handleRawMaterialBlur(event.currentTarget)}
+                        onFocus={(event) => handleRawMaterialFocus(row, event.currentTarget, 'productCode')}
+                        onBlur={(event) => handleRawMaterialBlur(event.currentTarget, event.relatedTarget)}
                         autoComplete="off"
                         placeholder={row.ingredientType === 'NMP' ? 'NMP' : 'PRD-001'}
                         className={`w-full rounded-xl border border-border px-3 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20 ${row.ingredientType === 'NMP' ? 'bg-slate-200 text-muted' : 'bg-white'}`}
@@ -2255,8 +2314,15 @@ const ChefCreateMenu = ({
                               event.target.value,
                             )
                           }
-                          onFocus={(event) => handleRawMaterialFocus(row, event.currentTarget)}
-                          onBlur={(event) => handleRawMaterialBlur(event.currentTarget)}
+                          onFocus={(event) => handleRawMaterialFocus(row, event.currentTarget, 'name')}
+                          onBlur={(event) => handleRawMaterialBlur(event.currentTarget, event.relatedTarget)}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'ArrowDown') return
+                            const option = ingredientDropdownRef.current?.querySelector<HTMLButtonElement>('button')
+                            if (!option) return
+                            event.preventDefault()
+                            option.focus()
+                          }}
                           autoComplete="off"
                           placeholder="Oat Milk"
                           className="peer col-start-1 row-start-1 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm leading-5 text-transparent caret-foreground outline-none placeholder:text-gray-400 focus:border-accent-blue focus:text-foreground focus:ring-4 focus:ring-accent-blue/20"
@@ -2270,6 +2336,11 @@ const ChefCreateMenu = ({
                         createPortal(
                           <div
                             ref={ingredientDropdownRef}
+                            onBlur={(event) => {
+                              if (ingredientInputRef.current) {
+                                handleRawMaterialBlur(ingredientInputRef.current, event.relatedTarget)
+                              }
+                            }}
                             className="fixed z-[100] overflow-y-auto border border-border bg-white shadow-xl"
                             style={{ visibility: 'hidden' }}
                           >
@@ -2300,6 +2371,17 @@ const ChefCreateMenu = ({
                                   </span>
                                 </button>
                               ))}
+                              {nextRawMaterialPage !== null && (
+                                <button
+                                  type="button"
+                                  aria-disabled={loadingMoreRawMaterials}
+                                  onMouseDown={(event) => event.preventDefault()}
+                                  onClick={loadMoreRawMaterials}
+                                  className="w-full bg-primary-soft px-3 py-2 text-left text-sm font-semibold text-primary hover:bg-primary hover:text-white aria-disabled:opacity-60"
+                                >
+                                  {loadingMoreRawMaterials ? 'Loading more...' : rawMaterialsError ? 'Retry loading more' : 'Load more'}
+                                </button>
+                              )}
                             </div>
                           </div>,
                           document.body,

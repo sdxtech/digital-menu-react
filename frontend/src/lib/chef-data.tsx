@@ -280,6 +280,16 @@ type RecipeSearchOptions = SiteScopedFetchOptions & {
   limit?: number
 }
 
+type RawMaterialSearchOptions = SiteScopedFetchOptions & {
+  limit?: number
+  page?: number
+  searchMode?: 'name-wildcard'
+}
+
+type RawMaterialSearchPage = Pick<RawMaterialsMeta, 'total' | 'page' | 'limit' | 'totalPages'> & {
+  items: RawMaterial[]
+}
+
 type ChefDataContextValue = ChefDataState & {
   createRecipe: (input: CreateRecipeInput) => Promise<Recipe>
   updateRecipe: (id: string, input: UpdateRecipeInput) => Promise<void>
@@ -308,6 +318,7 @@ type ChefDataContextValue = ChefDataState & {
   rawMaterialsMeta: RawMaterialsMeta
   fetchRawMaterials: (page?: number, limit?: number, search?: string) => Promise<void>
   searchRawMaterials: (search: string, limit?: number, site?: string) => Promise<RawMaterial[]>
+  searchRawMaterialsPage: (search: string, options?: RawMaterialSearchOptions) => Promise<RawMaterialSearchPage>
   addRawMaterial: (input: AddRawMaterialInput) => Promise<void>
   updateRawMaterial: (id: string, input: UpdateRawMaterialInput) => Promise<void>
   importRawMaterialsFromExcel: (file: File) => Promise<string>
@@ -1065,17 +1076,21 @@ export const ChefDataProvider = ({ children }: { children: ReactNode }) => {
     [accessToken, user?.site],
   )
 
-  const searchRawMaterials = useCallback(
-    async (search: string, limit = 5, site?: string) => {
+  const searchRawMaterialsPage = useCallback(
+    async (
+      search: string,
+      { limit = 5, page = 1, site, searchMode }: RawMaterialSearchOptions = {},
+    ): Promise<RawMaterialSearchPage> => {
       const token = accessToken ?? readStoredToken()
-      if (!token) return []
-
       const safeLimit = Math.min(limit, 100)
+      if (!token) return { items: [], total: 0, page, limit: safeLimit, totalPages: 1 }
+
       const params = new URLSearchParams()
       params.set('catalog', 'true')
-      params.set('page', '1')
+      params.set('page', String(page))
       params.set('limit', String(safeLimit))
       if (search?.trim()) params.set('search', search.trim())
+      if (searchMode) params.set('searchMode', searchMode)
       const effectiveSite = site?.trim() ||
         (user?.role === 'superadmin' ? undefined : user?.site?.trim())
       if (effectiveSite) params.set('site', effectiveSite)
@@ -1088,9 +1103,19 @@ export const ChefDataProvider = ({ children }: { children: ReactNode }) => {
         totalPages?: number
       }>(`/raw-materials?${params.toString()}`, undefined, token)
 
-      return (data.items ?? []).map(mapRawMaterial)
+      return {
+        ...data,
+        totalPages: data.totalPages ?? Math.max(1, Math.ceil(data.total / safeLimit)),
+        items: (data.items ?? []).map(mapRawMaterial),
+      }
     },
     [accessToken, user?.role, user?.site],
+  )
+
+  const searchRawMaterials = useCallback(
+    async (search: string, limit = 5, site?: string) =>
+      (await searchRawMaterialsPage(search, { limit, site })).items,
+    [searchRawMaterialsPage],
   )
 
   const markStoreRequested = async (menuProductionId: string) => {
@@ -1200,6 +1225,7 @@ export const ChefDataProvider = ({ children }: { children: ReactNode }) => {
     importRawMaterialsFromExcel,
     fetchRawMaterials,
     searchRawMaterials,
+    searchRawMaterialsPage,
     rawMaterialsMeta,
     markStoreRequested,
     markStoreFulfilled,

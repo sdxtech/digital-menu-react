@@ -87,11 +87,21 @@ describe('RawMaterialsController site scope', () => {
   it('allows shared catalogue searches while keeping price requests at the authenticated site', async () => {
     const { controller, rawMaterials } = makeController();
     await controller.list(
-      { catalog: 'true', site: 'OTHER-SITE' },
+      {
+        catalog: 'true',
+        site: 'OTHER-SITE',
+        search: 'red*big',
+        searchMode: 'name-wildcard',
+      },
       chefRequest as never,
     );
     expect(rawMaterials.findAll).toHaveBeenCalledWith(
-      expect.objectContaining({ catalog: true, site: 'SITE-001' }),
+      expect.objectContaining({
+        catalog: true,
+        site: 'SITE-001',
+        search: 'red*big',
+        searchMode: 'name-wildcard',
+      }),
     );
     await controller.listVendorPrices(
       chefRequest as never,
