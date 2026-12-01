@@ -24,6 +24,10 @@ export class ListRawMaterialsQueryDto {
   search?: string;
 
   @IsOptional()
+  @IsIn(['name-wildcard'])
+  searchMode?: 'name-wildcard';
+
+  @IsOptional()
   @IsString()
   site?: string;
 }

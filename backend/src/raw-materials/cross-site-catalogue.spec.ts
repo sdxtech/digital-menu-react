@@ -60,21 +60,43 @@ describe('Shared IT catalogue', () => {
       price: 99999,
       vendor: 'Foreign vendor',
     };
+    const unpriced = {
+      ...material,
+      _id: 'unpriced',
+      productCode: 'IT003_N',
+      productCodeNormalized: 'it003_n',
+    };
+    const groupedPrices = {
+      option: jest.fn().mockReturnThis(),
+      exec: jest
+        .fn()
+        .mockResolvedValue([{ _id: { code: 'it002_n', unit: 'kg' } }]),
+    };
     const query = {
       sort: jest.fn().mockReturnThis(),
       skip: jest.fn().mockReturnThis(),
       limit: jest.fn().mockReturnThis(),
+      maxTimeMS: jest.fn().mockReturnThis(),
       lean: jest.fn().mockResolvedValue([material]),
     };
     const model = {
       find: jest.fn().mockReturnValue(query),
-      countDocuments: jest.fn().mockResolvedValue(1),
+      countDocuments: jest
+        .fn()
+        .mockImplementation((filter: { name?: RegExp; $or?: unknown[] }) =>
+          Object.assign(Promise.resolve(filter.name && !filter.$or ? 3 : 1), {
+            maxTimeMS: jest.fn().mockResolvedValue(1),
+          }),
+        ),
     };
     const priceQuery = {
       select: jest.fn().mockReturnThis(),
       lean: jest.fn().mockResolvedValue([]),
     };
-    const prices = { find: jest.fn().mockReturnValue(priceQuery) };
+    const prices = {
+      aggregate: jest.fn().mockReturnValue(groupedPrices),
+      find: jest.fn().mockReturnValue(priceQuery),
+    };
     const sites = {
       findSummariesByCodes: jest
         .fn()
@@ -132,11 +154,72 @@ describe('Shared IT catalogue', () => {
         price: 99999,
       },
     ]);
-    const pricedResult = await service.findAll({
-      page: 1,
-      limit: 20,
+    query.lean
+      .mockResolvedValueOnce([material])
+      .mockResolvedValueOnce([unpriced])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          ...unpriced,
+          _id: 'another',
+          productCode: 'IT004_N',
+          productCodeNormalized: 'it004_n',
+        },
+      ]);
+    const wildcardQuery = {
       site: 'SOKIT',
       catalog: true,
+      search: 'shared*product',
+      searchMode: 'name-wildcard' as const,
+    };
+    const pricedResult = await service.findAll({
+      ...wildcardQuery,
+      page: 1,
+      limit: 2,
+    });
+    const secondPage = await service.findAll({
+      ...wildcardQuery,
+      page: 2,
+      limit: 2,
+    });
+    expect(prices.aggregate).toHaveBeenCalledWith([
+      {
+        $match: {
+          siteNormalized: { $in: ['sokit', 'sokitsite', 'sokit site'] },
+          price: { $gt: 0 },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            code: '$productCodeNormalized',
+            unit: '$unitOfMeasuresNormalized',
+          },
+        },
+      },
+    ]);
+    const pricedConditions = [
+      {
+        productCodeNormalized: { $in: ['it002_n'] },
+        unitOfMeasures: /^\s*kg\s*$/i,
+      },
+    ];
+    expect(model.find).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ $or: pricedConditions }),
+    );
+    expect(model.find).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ $nor: pricedConditions }),
+    );
+    expect(query.skip.mock.calls).toEqual([[0], [0], [0], [2], [1]]);
+    expect(query.limit.mock.calls).toEqual([[20], [2], [1], [2], [2]]);
+    expect(pricedResult.items).toHaveLength(2);
+    expect(pricedResult.items[1]).toMatchObject({ hasPrice: false });
+    expect(secondPage.items).toHaveLength(1);
+    expect(secondPage.items[0]).toMatchObject({
+      productCode: 'IT004_N',
+      hasPrice: false,
     });
     expect(pricedResult.items[0]).toMatchObject({
       hasPrice: true,

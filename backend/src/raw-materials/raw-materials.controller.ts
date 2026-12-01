@@ -113,6 +113,7 @@ export class RawMaterialsController {
       page: query.page ?? 1,
       limit: query.limit ?? 20,
       search: query.search,
+      ...(query.searchMode ? { searchMode: query.searchMode } : {}),
       site,
       ...(query.catalog === 'true' ? { catalog: true } : {}),
       ...(query.catalog === 'true' &&
