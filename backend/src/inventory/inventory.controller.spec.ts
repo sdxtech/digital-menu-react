@@ -57,6 +57,50 @@ describe('Inventory authorization', () => {
     expect(inventory.dashboardStock).toHaveBeenCalledWith('S001');
   });
 
+  it.each([undefined, 'S002'])(
+    'limits a storekeeper dashboard to its assigned site with site=%s',
+    async (site) => {
+      const inventory = {
+        resolveSite: jest.fn((code: string) => Promise.resolve(code)),
+        dashboardStock: jest.fn(),
+        dashboardTrend: jest.fn(),
+        dashboardHistory: jest.fn(),
+      };
+      const controller = new InventoryController(
+        inventory as unknown as InventoryService,
+      );
+      const req = request(AppRole.Storekeeper, 'S001');
+      const query = { ...new InventoryDashboardQueryDto(), site };
+      await controller.dashboard(req, query);
+      await controller.dashboardTrend(req, query);
+      await controller.dashboardHistory(req, query);
+      expect(inventory.dashboardStock).toHaveBeenCalledWith('S001');
+      expect(inventory.dashboardTrend).toHaveBeenCalledWith('S001', query);
+      expect(inventory.dashboardHistory).toHaveBeenCalledWith('S001', query);
+    },
+  );
+
+  it('uses all sites for a superadmin dashboard without a site parameter', async () => {
+    const inventory = {
+      resolveSite: jest.fn(),
+      dashboardStock: jest.fn(),
+      dashboardTrend: jest.fn(),
+      dashboardHistory: jest.fn(),
+    };
+    const controller = new InventoryController(
+      inventory as unknown as InventoryService,
+    );
+    const req = request(AppRole.Superadmin);
+    const query = new InventoryDashboardQueryDto();
+    await controller.dashboard(req, query);
+    await controller.dashboardTrend(req, query);
+    await controller.dashboardHistory(req, query);
+    expect(inventory.resolveSite).not.toHaveBeenCalled();
+    expect(inventory.dashboardStock).toHaveBeenCalledWith(undefined);
+    expect(inventory.dashboardTrend).toHaveBeenCalledWith(undefined, query);
+    expect(inventory.dashboardHistory).toHaveBeenCalledWith(undefined, query);
+  });
+
   it('allows superadmin site selection and restricts reversal to superadmin', async () => {
     const inventory = {
       resolveSite: jest.fn((site: string) => Promise.resolve(site)),

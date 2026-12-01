@@ -41,6 +41,11 @@ export class InventoryController {
     return this.inventory.resolveSite(getUserSiteScope(req.user) ?? query.site);
   }
 
+  private dashboardSite(req: AuthenticatedRequest, query: InventoryQueryDto) {
+    const site = getUserSiteScope(req.user) ?? query.site;
+    return site === undefined ? undefined : this.inventory.resolveSite(site);
+  }
+
   private actor(req: AuthenticatedRequest) {
     return { id: req.user.sub, name: req.user.name || req.user.email };
   }
@@ -93,7 +98,7 @@ export class InventoryController {
     @Req() req: AuthenticatedRequest,
     @Query() query: InventoryDashboardQueryDto,
   ) {
-    return this.inventory.dashboardStock(await this.site(req, query));
+    return this.inventory.dashboardStock(await this.dashboardSite(req, query));
   }
 
   @Get('dashboard/trend')
@@ -102,7 +107,10 @@ export class InventoryController {
     @Req() req: AuthenticatedRequest,
     @Query() query: InventoryDashboardQueryDto,
   ) {
-    return this.inventory.dashboardTrend(await this.site(req, query), query);
+    return this.inventory.dashboardTrend(
+      await this.dashboardSite(req, query),
+      query,
+    );
   }
 
   @Get('dashboard/history')
@@ -111,7 +119,10 @@ export class InventoryController {
     @Req() req: AuthenticatedRequest,
     @Query() query: InventoryDashboardQueryDto,
   ) {
-    return this.inventory.dashboardHistory(await this.site(req, query), query);
+    return this.inventory.dashboardHistory(
+      await this.dashboardSite(req, query),
+      query,
+    );
   }
 
   @Get('movements')

@@ -6,11 +6,16 @@ type Props = {
   items: InventoryLine[]
   selected: InventoryLine | null
   onSelect: (item: InventoryLine | null) => void
+  showUnits?: boolean
 }
 
-const itemLabel = (item: InventoryLine | null) => item ? `${item.name} · ${item.productCode}` : 'All items'
-
-export default function InventoryItemFilter({ items, selected, onSelect }: Props) {
+export default function InventoryItemFilter({ items, selected, onSelect, showUnits = false }: Props) {
+  const itemLabel = (item: InventoryLine | null) => item
+    ? [item.name, item.productCode, showUnits ? item.unitOfMeasures : ''].filter(Boolean).join(' · ')
+    : 'All items'
+  const itemKey = (item: InventoryLine | null) => item && JSON.stringify([
+    item.productCode, showUnits ? item.unitOfMeasures : null,
+  ])
   const id = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState<string | null>(null)
@@ -83,8 +88,8 @@ export default function InventoryItemFilter({ items, selected, onSelect }: Props
           className="fixed z-50 overflow-y-auto rounded-md border border-border bg-surface text-sm shadow-lg"
           onMouseDown={(event) => event.preventDefault()}>
           {matches.map((item, index) => (
-            <div key={item?.productCode ?? ''} id={`${id}-${index}`} role="option"
-              aria-selected={selected?.productCode === item?.productCode}
+            <div key={itemKey(item) ?? ''} id={`${id}-${index}`} role="option"
+              aria-selected={itemKey(selected) === itemKey(item)}
               className={`cursor-pointer px-3 py-2 hover:bg-background ${highlight === index ? 'bg-background' : ''}`}
               onClick={() => select(item)}>{itemLabel(item)}</div>
           ))}

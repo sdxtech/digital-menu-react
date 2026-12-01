@@ -15,13 +15,14 @@ import InventoryItemFilter from './InventoryItemFilter'
 
 type Props = {
   site: string
+  allSites?: boolean
   accessToken: string
   siteSelector?: ReactNode
   showSiteLabel?: boolean
 }
 type Trend = {
   totals: { stockIn: number; stockOut: number }
-  items: Array<{ productCode: string; stockIn: number; stockOut: number }>
+  items: Array<{ productCode: string; unitOfMeasures?: string; stockIn: number; stockOut: number }>
   hasData: boolean
 }
 
@@ -31,6 +32,7 @@ const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jak
 const chartItemLabel = (name: string) => name.length > 25 ? `${name.slice(0, 24)}…` : name
 const itemAxisWidth = (chartWidth: number) => Math.min(144, Math.round(chartWidth * 0.28))
 const performanceChartMargin = { left: 0, right: 12 }
+const emptyChartHeight = 220
 const inventoryBarLabel = (quantity: number, unit?: string) =>
   quantity ? [inventoryQuantityLabel(quantity), unit].filter(Boolean).join(' ') : ''
 const barLabelSpace = (label: string) => label ? label.length * 7 + 8 : 0
@@ -65,7 +67,7 @@ const renderInventoryBarLabel = ({ value, viewBox, parentViewBox }: LabelProps) 
   )
 }
 
-const InventoryDashboard = ({ site, accessToken, siteSelector, showSiteLabel = true }: Props) => {
+const InventoryDashboard = ({ site, allSites = false, accessToken, siteSelector, showSiteLabel = true }: Props) => {
   const [selectedItem, setSelectedItem] = useState<InventoryLine | null>(null)
   const [historyPage, setHistoryPage] = useState(1)
   const [performanceWidth, setPerformanceWidth] = useState(500)
@@ -74,25 +76,32 @@ const InventoryDashboard = ({ site, accessToken, siteSelector, showSiteLabel = t
   const [to, setTo] = useState(today)
   const days = (Date.parse(to) - Date.parse(from)) / 86400000 + 1
   const validRange = days >= 1 && days <= 366
+  const hasScope = allSites || Boolean(site)
+  const siteParams: Record<string, string> = allSites ? {} : { site }
+  const stockSearch = allSites ? '' : `?site=${encodeURIComponent(site)}`
 
   const stock = useQuery({
-    queryKey: ['inventory-dashboard', site],
+    queryKey: ['inventory-dashboard', allSites ? null : site],
     staleTime: 0,
-    enabled: Boolean(site),
+    enabled: hasScope,
     queryFn: ({ signal }) => apiFetch<InventoryStatus & { items: InventoryLine[] }>(
-      `/inventory/dashboard?site=${encodeURIComponent(site)}`, { signal }, accessToken,
+      `/inventory/dashboard${stockSearch}`, { signal }, accessToken,
     ),
   })
-  const items = stock.data?.items ?? []
+  const inventoryActive = stock.data?.active === true
+  const items = inventoryActive ? stock.data?.items ?? [] : []
   const itemParams: Record<string, string> = selectedItem
-    ? { productCode: selectedItem.productCode }
+    ? {
+        productCode: selectedItem.productCode,
+        ...(allSites ? { unitOfMeasures: selectedItem.unitOfMeasures } : {}),
+      }
     : {}
-  const trendParams = new URLSearchParams({ ...itemParams, site, from, to })
-  const historyParams = new URLSearchParams({ ...itemParams, site, page: String(historyPage), limit: '10' })
+  const trendParams = new URLSearchParams({ ...itemParams, ...siteParams, from, to })
+  const historyParams = new URLSearchParams({ ...itemParams, ...siteParams, page: String(historyPage), limit: '10' })
   const trend = useQuery({
     queryKey: ['inventory-dashboard-trend', trendParams.toString()],
     staleTime: 0,
-    enabled: Boolean(stock.data?.active && validRange),
+    enabled: inventoryActive && validRange,
     queryFn: ({ signal }) => apiFetch<Trend>(
       `/inventory/dashboard/trend?${trendParams}`, { signal }, accessToken,
     ),
@@ -100,8 +109,8 @@ const InventoryDashboard = ({ site, accessToken, siteSelector, showSiteLabel = t
   const history = useQuery({
     queryKey: ['inventory-dashboard-history', historyParams.toString()],
     staleTime: 0,
-    enabled: Boolean(stock.data?.active && selectedItem),
-    queryFn: ({ signal }) => apiFetch<{ items: InventoryMovement[]; total: number }>(
+    enabled: inventoryActive && Boolean(selectedItem),
+    queryFn: ({ signal }) => apiFetch<{ items: Array<InventoryMovement & { site?: string }>; total: number }>(
       `/inventory/dashboard/history?${historyParams}`, { signal }, accessToken,
     ),
   })
@@ -111,21 +120,29 @@ const InventoryDashboard = ({ site, accessToken, siteSelector, showSiteLabel = t
     .filter((item) => item.quantity > 0)
     .sort((a, b) => b.quantity - a.quantity || a.productCode.localeCompare(b.productCode))
     .slice(0, 10)
-  const itemsByCode = new Map(items.map((item) => [item.productCode, item]))
-  const itemOptions = [...itemsByCode.values()].sort((a, b) =>
+  const itemKey = (item: { productCode: string; unitOfMeasures?: string }) =>
+    allSites ? JSON.stringify([item.productCode, item.unitOfMeasures]) : item.productCode
+  const itemsByKey = new Map(items.map((item) => [itemKey(item), item]))
+  const itemOptions = [...itemsByKey.values()].sort((a, b) =>
     a.name.localeCompare(b.name) || a.productCode.localeCompare(b.productCode),
   )
   const chooseItem = (item: InventoryLine | null) => {
     setSelectedItem(item)
     setHistoryPage(1)
   }
-  const movementItems = selectedItem && trend.data?.hasData
-    ? [{ productCode: selectedItem.productCode, ...trend.data.totals }]
-    : trend.data?.items ?? []
+  const trendData = inventoryActive && validRange ? trend.data : undefined
+  const movementItems = selectedItem && trendData?.hasData
+    ? [{
+        productCode: selectedItem.productCode,
+        unitOfMeasures: allSites ? selectedItem.unitOfMeasures : undefined,
+        ...trendData.totals,
+      }]
+    : trendData?.items ?? []
   const performance = movementItems.map((item) => ({
     ...item,
     stockOut: item.stockOut ? -item.stockOut : 0,
-    unit: itemsByCode.get(item.productCode)?.unitOfMeasures,
+    key: itemKey(item),
+    unit: item.unitOfMeasures ?? itemsByKey.get(itemKey(item))?.unitOfMeasures,
   }))
   const balanceLabelPadding = Math.max(32, ...topBalances.map((item) =>
     barLabelSpace(inventoryBarLabel(item.quantity, item.unitOfMeasures)),
@@ -141,22 +158,22 @@ const InventoryDashboard = ({ site, accessToken, siteSelector, showSiteLabel = t
   const performanceTicks = Array.from({ length: ticksPerSide * 2 + 1 }, (_, index) =>
     (index - ticksPerSide) * tickStep,
   )
-  const performanceLabel = (code: string) => itemsByCode.get(code)?.name ?? code
+  const performanceLabels = new Map(performance.map((item) => [
+    item.key, itemsByKey.get(item.key)?.name ?? item.productCode,
+  ]))
   const siteFilter = siteSelector ?? (
     showSiteLabel && site ? <p className="text-sm text-muted">Site {site}</p> : null
   )
 
   return (
     <div className="space-y-4">
-      {(siteFilter || stock.data?.active) && (
+      {(siteFilter || hasScope) && (
         <div className="grid min-w-0 auto-cols-[minmax(9rem,1fr)] grid-flow-col items-end gap-4 overflow-x-auto"
           role="group" aria-label="Inventory filters">
           {siteFilter}
-          {stock.data?.active && (
+          {hasScope && (
             <>
-              {itemOptions.length > 0 && (
-                <InventoryItemFilter items={itemOptions} selected={selectedItem} onSelect={chooseItem} />
-              )}
+              <InventoryItemFilter items={itemOptions} selected={selectedItem} onSelect={chooseItem} showUnits={allSites} />
               <label className="grid min-w-0 gap-1 text-sm">
                 From Date
                 <input type="date" className={`${input} min-w-0 w-full`} value={from} onChange={(event) => setFrom(event.target.value)} />
@@ -170,11 +187,10 @@ const InventoryDashboard = ({ site, accessToken, siteSelector, showSiteLabel = t
           )}
         </div>
       )}
-      {!site && <p className="text-sm text-muted">Select a site to view inventory.</p>}
-      {site && stock.isPending && <p role="status" className="text-sm text-muted">Loading inventory…</p>}
+      {!hasScope && <p className="text-sm text-muted">Select a site to view inventory.</p>}
+      {hasScope && stock.isPending && <p role="status" className="text-sm text-muted">Loading inventory…</p>}
       {stock.isError && <p role="alert" className="text-sm text-red-700">{stock.error.message}</p>}
-      {stock.data?.active === false && <p className="text-sm text-muted">This site has no opening inventory yet.</p>}
-      {stock.data?.active && (
+      {hasScope && (
         <>
           {!validRange && <p role="alert" className="text-sm text-red-700">Select a date range of 1 to 366 days.</p>}
           {negativeBalances > 0 && (
@@ -189,73 +205,71 @@ const InventoryDashboard = ({ site, accessToken, siteSelector, showSiteLabel = t
                 <h2 className="font-semibold">Item Performance</h2>
                 <p className="text-sm text-muted">{selectedItem?.name ?? 'Top 10 items by total movement quantity'}</p>
               </div>
-              {validRange && trend.isPending && <p role="status" className="text-sm text-muted">Loading trend…</p>}
-              {trend.isError && <p role="alert" className="text-sm text-red-700">{trend.error.message}</p>}
-              {performance.length > 0 && (
-                  <div className="min-w-0" style={{ height: performance.length * 50 + 70 }}>
-                    <ResponsiveContainer width="100%" height="100%" onResize={setPerformanceWidth}>
-                      <BarChart layout="vertical" data={performance} stackOffset="sign" margin={performanceChartMargin}>
-                        <CartesianGrid horizontal={false} strokeDasharray="3 3" />
-                        <XAxis type="number" domain={[-chartLimit, chartLimit]} ticks={performanceTicks}
-                          tick={{ fontSize: 11 }} tickFormatter={inventoryQuantityLabel} />
-                        <YAxis type="category" dataKey="productCode" width={itemAxisWidth(performanceWidth)} interval={0} tick={{ fontSize: 11 }}
-                          tickFormatter={(code: string) => chartItemLabel(performanceLabel(code))} />
-                        <Tooltip wrapperStyle={{ maxWidth: '100%' }} contentStyle={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
-                          labelFormatter={(code) => performanceLabel(String(code))}
-                          formatter={(value) => inventoryQuantityLabel(Math.abs(Number(value)))} />
-                        <Legend verticalAlign="top" />
-                        <ReferenceLine x={0} stroke="#64748b" />
-                        <Bar dataKey="stockIn" name="Stock In" stackId="movement" fill="#2563eb" barSize={20}>
-                          <LabelList dataKey={(item: (typeof performance)[number]) => inventoryBarLabel(item.stockIn, item.unit)}
-                            content={renderInventoryBarLabel} />
-                        </Bar>
-                        <Bar dataKey="stockOut" name="Stock Out" stackId="movement" fill="#f59e42" barSize={20}>
-                          <LabelList dataKey={(item: (typeof performance)[number]) => inventoryBarLabel(item.stockOut, item.unit)}
-                            content={renderInventoryBarLabel} />
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-              )}
-              {trend.data && !trend.data.hasData && <p className="text-sm text-muted">No stock movements for this period.</p>}
+              {inventoryActive && validRange && trend.isPending && <p role="status" className="text-sm text-muted">Loading trend…</p>}
+              {inventoryActive && validRange && trend.isError && <p role="alert" className="text-sm text-red-700">{trend.error.message}</p>}
+              <div className="min-w-0" style={{ height: performance.length ? performance.length * 50 + 70 : emptyChartHeight }}>
+                <ResponsiveContainer width="100%" height="100%" onResize={setPerformanceWidth}>
+                  <BarChart layout="vertical" data={performance} stackOffset="sign" margin={performanceChartMargin}>
+                    <CartesianGrid horizontal={false} strokeDasharray="3 3" />
+                    <XAxis type="number" domain={[-chartLimit, chartLimit]} ticks={performanceTicks} allowDataOverflow={!performance.length}
+                      tick={{ fontSize: 11 }} tickFormatter={inventoryQuantityLabel} />
+                    <YAxis type="category" dataKey="key" width={itemAxisWidth(performanceWidth)} interval={0} tick={{ fontSize: 11 }}
+                      tickFormatter={(key: string) => chartItemLabel(performanceLabels.get(key) ?? key)} />
+                    <Tooltip wrapperStyle={{ maxWidth: '100%' }} contentStyle={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                      labelFormatter={(key) => performanceLabels.get(String(key)) ?? key}
+                      formatter={(value) => inventoryQuantityLabel(Math.abs(Number(value)))} />
+                    <Legend verticalAlign="top" />
+                    <ReferenceLine x={0} stroke="#64748b" />
+                    <Bar dataKey="stockIn" name="Stock In" stackId="movement" fill="#2563eb" barSize={20}>
+                      <LabelList dataKey={(item: (typeof performance)[number]) => inventoryBarLabel(item.stockIn, item.unit)}
+                        content={renderInventoryBarLabel} />
+                    </Bar>
+                    <Bar dataKey="stockOut" name="Stock Out" stackId="movement" fill="#f59e42" barSize={20}>
+                      <LabelList dataKey={(item: (typeof performance)[number]) => inventoryBarLabel(item.stockOut, item.unit)}
+                        content={renderInventoryBarLabel} />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              {stock.data?.active === false && <p className="text-sm text-muted">{allSites ? 'No sites have opening inventory yet.' : 'This site has no opening inventory yet.'}</p>}
+              {trendData && !trendData.hasData && <p className="text-sm text-muted">No stock movements for this period.</p>}
             </section>
 
             <section className={`${panel} min-w-0`} aria-label="Top 10 Current Balance by Item">
               <div>
                 <h2 className="font-semibold">Top 10 Current Balance by Item</h2>
-                <p className="text-sm text-muted">Current stock for this site</p>
+                <p className="text-sm text-muted">{allSites ? 'Current stock across all sites' : 'Current stock for this site'}</p>
               </div>
-              {topBalances.length ? (
-                  <div className="min-w-0" style={{ height: topBalances.length * 42 + 40 }}>
-                    <ResponsiveContainer width="100%" height="100%" onResize={setBalanceWidth}>
-                      <BarChart layout="vertical" data={topBalances} margin={{ right: Math.min(balanceLabelPadding, balanceWidth * 0.22) }}>
-                        <CartesianGrid horizontal={false} strokeDasharray="3 3" />
-                        <XAxis type="number" domain={[0, 'auto']} allowDecimals={false} tickFormatter={inventoryQuantityLabel}
-                          tick={{ fontSize: 11 }} minTickGap={12} />
-                        <YAxis type="category" dataKey="name" width={itemAxisWidth(balanceWidth)} interval={0} tick={{ fontSize: 11 }}
-                          tickFormatter={chartItemLabel} />
-                        <Tooltip wrapperStyle={{ maxWidth: '100%' }} contentStyle={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
-                          formatter={(value, _name, entry) => {
-                          const item = entry.payload as InventoryLine
-                          return [`${inventoryQuantityLabel(Number(value))} ${item.unitOfMeasures}`, 'Balance']
-                        }} />
-                        <Bar dataKey="quantity" name="Balance" barSize={23}>
-                          {topBalances.map((item, index) => (
-                            <Cell key={`${item.productCode}-${item.unitOfMeasures}`} fill={`hsl(${148 - index * 12}, 72%, 39%)`} />
-                          ))}
-                          <LabelList dataKey={(item: InventoryLine) => inventoryBarLabel(item.quantity, item.unitOfMeasures)}
-                            content={renderInventoryBarLabel} />
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-              ) : (
+              <div className="min-w-0" style={{ height: topBalances.length ? topBalances.length * 42 + 40 : emptyChartHeight }}>
+                <ResponsiveContainer width="100%" height="100%" onResize={setBalanceWidth}>
+                  <BarChart layout="vertical" data={topBalances} margin={{ right: Math.min(balanceLabelPadding, balanceWidth * 0.22) }}>
+                    <CartesianGrid horizontal={false} strokeDasharray="3 3" />
+                    <XAxis type="number" domain={[0, topBalances.length ? 'auto' : 4]} allowDataOverflow={!topBalances.length} allowDecimals={false} tickFormatter={inventoryQuantityLabel}
+                      tick={{ fontSize: 11 }} minTickGap={12} />
+                    <YAxis type="category" dataKey="name" width={itemAxisWidth(balanceWidth)} interval={0} tick={{ fontSize: 11 }}
+                      tickFormatter={chartItemLabel} />
+                    <Tooltip wrapperStyle={{ maxWidth: '100%' }} contentStyle={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                      formatter={(value, _name, entry) => {
+                      const item = entry.payload as InventoryLine
+                      return [`${inventoryQuantityLabel(Number(value))} ${item.unitOfMeasures}`, 'Balance']
+                    }} />
+                    <Bar dataKey="quantity" name="Balance" barSize={23}>
+                      {topBalances.map((item, index) => (
+                        <Cell key={`${item.productCode}-${item.unitOfMeasures}`} fill={`hsl(${148 - index * 12}, 72%, 39%)`} />
+                      ))}
+                      <LabelList dataKey={(item: InventoryLine) => inventoryBarLabel(item.quantity, item.unitOfMeasures)}
+                        content={renderInventoryBarLabel} />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              {inventoryActive && !topBalances.length && (
                 <p className="text-sm text-muted">No items have a positive stock balance.</p>
               )}
             </section>
           </div>
 
-          {selectedItem && (
+          {inventoryActive && selectedItem && (
             <section className={panel} aria-label="Item movement history">
               <h2 className="font-semibold">Item movement history</h2>
               {history.isPending && <p role="status" className="text-sm text-muted">Loading movement history…</p>}
@@ -265,12 +279,13 @@ const InventoryDashboard = ({ site, accessToken, siteSelector, showSiteLabel = t
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                       <thead className="bg-primary text-white">
-                        <tr>{['Date (WIB)', 'Transaction', 'Reference', 'Quantity', 'UOM', 'User'].map((title) => <th key={title} scope="col" className="px-3 py-2">{title}</th>)}</tr>
+                        <tr>{['Date (WIB)', ...(allSites ? ['Site'] : []), 'Transaction', 'Reference', 'Quantity', 'UOM', 'User'].map((title) => <th key={title} scope="col" className="px-3 py-2">{title}</th>)}</tr>
                       </thead>
                       <tbody>
                         {history.data.items.map((entry) => (
                           <tr key={`${entry._id}-${entry.lineIndex}`} className="border-b border-border">
                             <td className="whitespace-nowrap px-3 py-2">{inventoryDate(entry.occurredAt)}</td>
+                            {allSites && <td className="px-3 py-2">{entry.site}</td>}
                             <td className="px-3 py-2">{inventoryLabels[entry.kind]}</td>
                             <td className="px-3 py-2">{entry.poNumber || entry.productionCode || '—'}</td>
                             <td className="whitespace-nowrap px-3 py-2 tabular-nums">{entry.quantity > 0 ? '+' : ''}{inventoryQuantityLabel(entry.quantity)}</td>
@@ -278,7 +293,7 @@ const InventoryDashboard = ({ site, accessToken, siteSelector, showSiteLabel = t
                             <td className="px-3 py-2">{entry.actor || '—'}</td>
                           </tr>
                         ))}
-                        {!history.data.items.length && <tr><td colSpan={6} className="px-3 py-4 text-muted">No movements found.</td></tr>}
+                        {!history.data.items.length && <tr><td colSpan={allSites ? 7 : 6} className="px-3 py-4 text-muted">No movements found.</td></tr>}
                       </tbody>
                     </table>
                   </div>
