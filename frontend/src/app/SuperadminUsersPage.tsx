@@ -78,6 +78,8 @@ const SuperadminUsersPage = () => {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editForm, setEditForm] = useState({ name: '', email: '', siteIds: [] as string[] })
   const [editError, setEditError] = useState('')
+  const [editSiteSearch, setEditSiteSearch] = useState('')
+  const [saving, setSaving] = useState(false)
   const [passwordId, setPasswordId] = useState<string | null>(null)
   const [password, setPassword] = useState('')
   const [passwordError, setPasswordError] = useState('')
@@ -239,6 +241,7 @@ const SuperadminUsersPage = () => {
       assignedSiteIds.push(target.siteId)
     }
     setEditingId(target.id)
+    setEditSiteSearch('')
     setEditForm({
       name: target.name,
       email: target.email,
@@ -250,6 +253,7 @@ const SuperadminUsersPage = () => {
 
   const cancelEdit = () => {
     setEditingId(null)
+    setEditForm({ name: '', email: '', siteIds: [] })
     setEditError('')
   }
 
@@ -261,7 +265,7 @@ const SuperadminUsersPage = () => {
   }
 
   const saveEdit = async () => {
-    if (!editingId) return
+    if (saving || !editingId) return
     const nextName = editForm.name.trim()
     const nextEmail = editForm.email.trim()
     const selectedSites = siteOptions.filter((site) => editForm.siteIds.includes(site.id))
@@ -275,6 +279,7 @@ const SuperadminUsersPage = () => {
       return
     }
 
+    setSaving(true)
     try {
       await apiFetch(
         `/superadmin/users/${editingId}`,
@@ -298,6 +303,8 @@ const SuperadminUsersPage = () => {
       const messageText =
         error instanceof Error ? error.message : 'Failed to update user.'
       setEditError(messageText)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -315,13 +322,14 @@ const SuperadminUsersPage = () => {
   }
 
   const savePassword = async () => {
-    if (!passwordId) return
+    if (saving || !passwordId) return
     const nextPassword = password.trim()
     if (nextPassword.length < 6) {
       setPasswordError('Password must be at least 6 characters.')
       return
     }
 
+    setSaving(true)
     try {
       await apiFetch(
         `/superadmin/users/${passwordId}/password`,
@@ -339,6 +347,8 @@ const SuperadminUsersPage = () => {
       const messageText =
         error instanceof Error ? error.message : 'Failed to update password.'
       setPasswordError(messageText)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -404,6 +414,11 @@ const SuperadminUsersPage = () => {
   const activeSiteIds = siteOptions
     .filter((site) => site.isActive)
     .map((site) => site.id)
+
+  const siteSearchQuery = editSiteSearch.trim().toLowerCase()
+  const filteredEditSites = siteOptions.filter((site) =>
+    `${site.name} ${site.code}`.toLowerCase().includes(siteSearchQuery),
+  )
 
   const openCreateModal = () => {
     setCreateError('')
@@ -544,6 +559,147 @@ const SuperadminUsersPage = () => {
           <div>
             <PageHeading className="text-2xl font-semibold">User Management</PageHeading>
           </div>
+
+
+          {editingId || passwordId ? (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+              <div
+                className="max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-md border border-border bg-surface p-6 shadow-xl"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="user-form-title"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <h3 id="user-form-title" className="font-semibold text-foreground">
+                    {editingId ? 'Edit user' : 'Reset password'}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={editingId ? cancelEdit : cancelPassword}
+                    disabled={saving}
+                    className="rounded-md border border-border bg-background px-3 py-2 text-xs font-semibold text-primary disabled:opacity-60"
+                  >
+                    Close
+                  </button>
+                </div>
+                <form
+                  className="mt-5 space-y-4"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void (editingId ? saveEdit() : savePassword())
+                  }}
+                >
+                  <fieldset disabled={saving} className="space-y-4">
+                    {editingId ? (
+                      <>
+                        <label className="block text-sm font-medium text-foreground">
+                          Name
+                          <input
+                            autoFocus
+                            type="text"
+                            value={editForm.name}
+                            onChange={(event) => handleEditChange('name', event.target.value)}
+                            className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+                          />
+                        </label>
+                        <label className="block text-sm font-medium text-foreground">
+                          Email
+                          <input
+                            type="email"
+                            value={editForm.email}
+                            onChange={(event) => handleEditChange('email', event.target.value)}
+                            className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+                          />
+                        </label>
+                        <div>
+                          <p className="mb-2 text-sm font-medium text-foreground">Sites</p>
+                          <input
+                            type="search"
+                            aria-label="Search sites by name or code"
+                            placeholder="Search sites by name or code"
+                            value={editSiteSearch}
+                            onChange={(event) => setEditSiteSearch(event.target.value)}
+                            className="mb-2 w-full rounded-2xl border border-border bg-white px-4 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+                          />
+                          <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-border bg-white p-2">
+                            <label className="flex items-center gap-2 border-b border-border pb-2 text-xs font-semibold">
+                              <input
+                                type="checkbox"
+                                checked={activeSiteIds.length > 0 && activeSiteIds.every((id) => editForm.siteIds.includes(id))}
+                                onChange={() =>
+                                  setEditForm((prev) => ({
+                                    ...prev,
+                                    siteIds:
+                                      activeSiteIds.length > 0 && activeSiteIds.every((id) => prev.siteIds.includes(id))
+                                        ? prev.siteIds.filter((id) => !activeSiteIds.includes(id))
+                                        : Array.from(new Set([...prev.siteIds, ...activeSiteIds])),
+                                  }))
+                                }
+                              />
+                              <span>Select all sites</span>
+                            </label>
+                            {filteredEditSites.map((site) => (
+                              <label key={site.id} className="flex items-center gap-2 text-xs">
+                                <input
+                                  type="checkbox"
+                                  checked={editForm.siteIds.includes(site.id)}
+                                  onChange={() =>
+                                    setEditForm((prev) => ({
+                                      ...prev,
+                                      siteIds: prev.siteIds.includes(site.id)
+                                        ? prev.siteIds.filter((id) => id !== site.id)
+                                        : [...prev.siteIds, site.id],
+                                    }))
+                                  }
+                                  disabled={!site.isActive}
+                                />
+                                <span>{formatSiteOption(site)}</span>
+                              </label>
+                            ))}
+                          </div>
+                          {filteredEditSites.length === 0 ? (
+                            <p className="text-xs text-muted">
+                              {siteOptions.length === 0 ? 'No site data yet.' : 'No sites found.'}
+                            </p>
+                          ) : null}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-sm text-muted">
+                          {users.find((item) => item.id === passwordId)?.name}
+                          <br />
+                          {users.find((item) => item.id === passwordId)?.email}
+                        </p>
+                        <label className="block text-sm font-medium text-foreground">
+                          New password
+                          <input
+                            autoFocus
+                            type="password"
+                            autoComplete="new-password"
+                            value={password}
+                            onChange={(event) => setPassword(event.target.value)}
+                            className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+                          />
+                        </label>
+                      </>
+                    )}
+                    {(editingId ? editError : passwordError) ? (
+                      <p role="alert" className="text-xs font-medium text-red-600">
+                        {editingId ? editError : passwordError}
+                      </p>
+                    ) : null}
+                    <div className="flex justify-end gap-2">
+                      <ActionButton action="cancel" onClick={editingId ? cancelEdit : cancelPassword} size="sm" />
+                      <button type="submit" className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white disabled:opacity-60">
+                        {saving ? 'Saving...' : 'Save'}
+                      </button>
+                    </div>
+                  </fieldset>
+                </form>
+              </div>
+            </div>
+          ) : null}
 
           {createOpen ? (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -960,99 +1116,16 @@ const SuperadminUsersPage = () => {
                       <td className="px-5 py-4 text-sm text-muted">
                         {(meta.page - 1) * meta.limit + index + 1}
                       </td>
-                      <td className="px-5 py-4">
-                        {editingId === item.id ? (
-                          <input
-                            type="text"
-                            value={editForm.name}
-                            onChange={(event) =>
-                              handleEditChange('name', event.target.value)
-                            }
-                            className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                          />
-                        ) : (
-                          item.name
-                        )}
-                      </td>
-                      <td className="px-5 py-4">
-                        {editingId === item.id ? (
-                          <input
-                            type="email"
-                            value={editForm.email}
-                            onChange={(event) =>
-                              handleEditChange('email', event.target.value)
-                            }
-                            className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                          />
-                        ) : (
-                          item.email
-                        )}
-                      </td>
+                      <td className="px-5 py-4">{item.name}</td>
+                      <td className="px-5 py-4">{item.email}</td>
                       <td className="px-5 py-4">
                         {item.roles.length ? item.roles.join(', ') : '-'}
                       </td>
-                      <td className="px-5 py-4">
-                        {editingId === item.id ? (
-                          <div className="max-h-32 min-w-48 space-y-1 overflow-y-auto rounded-xl border border-border bg-white p-2">
-                            <label className="flex items-center gap-2 border-b border-border pb-2 text-xs font-semibold">
-                              <input
-                                type="checkbox"
-                                checked={activeSiteIds.length > 0 && activeSiteIds.every((id) => editForm.siteIds.includes(id))}
-                                onChange={() =>
-                                  setEditForm((prev) => ({
-                                    ...prev,
-                                    siteIds:
-                                      activeSiteIds.length > 0 && activeSiteIds.every((id) => prev.siteIds.includes(id))
-                                        ? prev.siteIds.filter((id) => !activeSiteIds.includes(id))
-                                        : Array.from(new Set([...prev.siteIds, ...activeSiteIds])),
-                                  }))
-                                }
-                              />
-                              <span>Select all sites</span>
-                            </label>
-                            {siteOptions.map((site) => (
-                              <label key={site.id} className="flex items-center gap-2 text-xs">
-                                <input
-                                  type="checkbox"
-                                  checked={editForm.siteIds.includes(site.id)}
-                                  onChange={() =>
-                                    setEditForm((prev) => ({
-                                      ...prev,
-                                      siteIds: prev.siteIds.includes(site.id)
-                                        ? prev.siteIds.filter((id) => id !== site.id)
-                                        : [...prev.siteIds, site.id],
-                                    }))
-                                  }
-                                  disabled={!site.isActive}
-                                />
-                                <span>{formatSiteOption(site)}</span>
-                              </label>
-                            ))}
-                          </div>
-                        ) : item.siteName || item.siteCode || item.sites.length ? (
-                          formatUserSite(item)
-                        ) : (
-                          '-'
-                        )}
-                      </td>
+                      <td className="px-5 py-4">{formatUserSite(item)}</td>
                       <td className="px-5 py-4">
                         {item.isActive ? 'Active' : 'Disabled'}
                       </td>
                       <td className="px-5 py-4">
-                        {editingId === item.id ? (
-                          <div className="flex flex-wrap gap-2">
-                            <ActionButton
-                              action="save"
-                              onClick={saveEdit}
-                              size="sm"
-                            />
-                            <ActionButton
-                              action="cancel"
-                              onClick={cancelEdit}
-                              size="sm"
-                            />
-                          </div>
-                        ) : (
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
@@ -1066,31 +1139,6 @@ const SuperadminUsersPage = () => {
                                 aria-hidden="true"
                               />
                             </button>
-                            {passwordId === item.id ? (
-                              <div className="flex flex-col gap-2">
-                                <input
-                                  type="password"
-                                  value={password}
-                                  onChange={(event) =>
-                                    setPassword(event.target.value)
-                                  }
-                                  placeholder="New password"
-                                  className="w-40 rounded-xl border border-border bg-white px-3 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                                />
-                                <div className="flex gap-2">
-                                  <ActionButton
-                                    action="update"
-                                    onClick={savePassword}
-                                    size="sm"
-                                  />
-                                  <ActionButton
-                                    action="cancel"
-                                    onClick={cancelPassword}
-                                    size="sm"
-                                  />
-                                </div>
-                              </div>
-                            ) : (
                               <button
                                 type="button"
                                 onClick={() => openPasswordEditor(item.id)}
@@ -1100,7 +1148,6 @@ const SuperadminUsersPage = () => {
                               >
                                 <i className="bi bi-lock text-base" aria-hidden="true" />
                               </button>
-                            )}
                             <button
                               type="button"
                               onClick={() => deleteUser(item.id, item.email)}
@@ -1114,7 +1161,6 @@ const SuperadminUsersPage = () => {
                               />
                             </button>
                           </div>
-                        )}
                       </td>
                     </tr>
                   ))
@@ -1123,16 +1169,6 @@ const SuperadminUsersPage = () => {
             </table>
           </div>
 
-          {editError ? (
-            <p className="px-5 pb-2 text-xs font-medium text-red-600">
-              {editError}
-            </p>
-          ) : null}
-          {passwordError ? (
-            <p className="px-5 pb-2 text-xs font-medium text-red-600">
-              {passwordError}
-            </p>
-          ) : null}
           {deleteError ? (
             <p className="px-5 pb-2 text-xs font-medium text-red-600">
               {deleteError}
