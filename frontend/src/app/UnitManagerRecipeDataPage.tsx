@@ -84,6 +84,7 @@ const UnitManagerRecipeDataPage = ({
   enableSiteSelection?: boolean
 }) => {
   const { accessToken, user } = useAuth()
+  const isUnitManager = user?.role === 'unit-manager'
   const isCorporateChef = user?.role === 'corporate-chef'
   const corporateSettings = useCorporateSite(isCorporateChef)
   const [editingRecipe, setEditingRecipe] = useState<BaseRecipe | null>(null)
@@ -290,9 +291,13 @@ const UnitManagerRecipeDataPage = ({
         </div>
 
         <div className="rounded-md border border-border bg-surface shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-            <div className="min-w-0 flex-1">
+          <div className={isUnitManager
+            ? 'grid grid-cols-1 items-start gap-3 border-b border-border px-5 py-4 sm:grid-cols-2 md:grid-cols-6'
+            : 'flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4'}>
+            <div className={isUnitManager ? 'contents' : 'min-w-0 flex-1'}>
               <RecipeFilters
+                layout={isUnitManager ? 'contents' : 'flex'}
+                showSearchButton={!isUnitManager}
                 sites={recipeSites}
                 selectedSite={siteFilter}
                 onSiteChange={enableSiteSelection ? undefined : (site) => {
@@ -316,8 +321,10 @@ const UnitManagerRecipeDataPage = ({
                 onCategoriesChange={setCategoryFilters}
               />
             </div>
-            <div className="flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end">
-              {showExport ? <RecipeExportToolbar exportState={recipeExport} variant="primary" /> : null}
+            <div className={isUnitManager
+              ? 'order-5 w-full sm:col-span-2 [&_button]:!h-10 [&_button]:w-full [&>div>div]:grid [&>div>div]:w-full [&>div>div]:grid-cols-2 [&>div>div]:gap-3 [&>div>div>span]:order-2'
+              : 'flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end'}>
+              {showExport ? <RecipeExportToolbar exportState={recipeExport} variant={isUnitManager ? 'success' : 'primary'} /> : null}
               {enableSiteSelection ? (
                 <div className="w-full text-sm sm:w-[calc(11ch+3rem)]">
                   <label
@@ -343,15 +350,18 @@ const UnitManagerRecipeDataPage = ({
               ) : null}
             </div>
           </div>
+          <div className={isUnitManager ? 'mt-2 px-6 pb-6 pt-2' : undefined}>
           <TablePagination
             page={page}
             totalPages={totalPages}
             onPageChange={setPage}
             loading={loading}
             summary={`Showing ${recipes.length} of ${totalItems} recipes`}
-            className="border-b border-border bg-white px-5 py-4"
+            className={isUnitManager ? undefined : 'border-b border-border bg-white px-5 py-4'}
           />
-          <div className="max-w-full overflow-x-auto">
+          <div className={isUnitManager
+            ? 'mt-4 max-w-full overflow-x-auto rounded-md border border-border'
+            : 'max-w-full overflow-x-auto'}>
             <table className="dm-table min-w-full bg-white text-sm">
               <thead className="bg-background">
                 <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
@@ -439,6 +449,7 @@ const UnitManagerRecipeDataPage = ({
                 )}
               </LoadingTableBody>
             </table>
+          </div>
           </div>
         </div>
       </div>

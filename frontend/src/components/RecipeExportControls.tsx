@@ -3,10 +3,16 @@ import type { RecipeExportSelection } from '../lib/use-recipe-export-selection'
 
 type Props = { exportState: RecipeExportSelection }
 
+const toolbarButtonVariants = {
+  soft: 'border-primary/40 bg-primary-soft text-primary',
+  primary: 'border-primary bg-primary text-white hover:bg-primary/90',
+  success: 'border-emerald-700 bg-emerald-700 text-white shadow-sm hover:bg-emerald-800',
+}
+
 export const RecipeExportToolbar = ({
   exportState,
   variant = 'soft',
-}: Props & { variant?: 'soft' | 'primary' }) => (
+}: Props & { variant?: keyof typeof toolbarButtonVariants }) => (
   <div className="flex flex-wrap items-center gap-2">
     <div className="inline-flex items-center gap-2">
       <span role="status" aria-live="polite" className="text-xs text-muted">
@@ -20,7 +26,7 @@ export const RecipeExportToolbar = ({
         type="button"
         onClick={exportState.startSelected}
         disabled={!exportState.canExport}
-        className={`inline-flex h-9 items-center justify-center gap-2 rounded-md border px-4 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${variant === 'primary' ? 'border-primary bg-primary text-white hover:bg-primary/90' : 'border-primary/40 bg-primary-soft text-primary'}`}
+        className={`inline-flex h-9 items-center justify-center gap-2 rounded-md border px-4 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${toolbarButtonVariants[variant]}`}
       >
         <i
           className="bi bi-file-earmark-excel text-base leading-none"
