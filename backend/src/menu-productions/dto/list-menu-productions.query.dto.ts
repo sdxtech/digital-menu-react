@@ -76,6 +76,7 @@ export class ListMenuProductionsQueryDto {
     'finance-approval',
     'history',
     'requests',
+    'storekeeper-quick-view',
   ])
   view?:
     | 'sales'
@@ -84,7 +85,8 @@ export class ListMenuProductionsQueryDto {
     | 'approval'
     | 'finance-approval'
     | 'history'
-    | 'requests';
+    | 'requests'
+    | 'storekeeper-quick-view';
 
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>

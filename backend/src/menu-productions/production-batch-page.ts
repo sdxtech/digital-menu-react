@@ -21,6 +21,20 @@ export function productionBatchPagePipeline(
   });
   const code = trim('productionCode');
   const recordsView = query.view === 'records' || query.view === 'records-all';
+  const quickView = query.view === 'storekeeper-quick-view';
+  const sortByCreated = query.dateSort?.startsWith('created') ?? false;
+  const sortQuickViewByCreated = quickView && sortByCreated;
+  const filterQuickViewByCreated =
+    quickView && Boolean(query.createdFrom || query.createdBefore);
+  // The details response uses createdAt when submittedAt is missing.
+  const submittedAt = { $ifNull: ['$submittedAt', '$createdAt'] };
+  const quickViewDate = {
+    $convert: {
+      input: { $ifNull: [submittedAt, '$approvedAt'] },
+      to: 'date',
+      onNull: null,
+    },
+  };
   const salesApproval = {
     $ifNull: [
       '$salesApprovalStatus',
@@ -80,22 +94,58 @@ export function productionBatchPagePipeline(
     };
   if (query.clientName?.trim())
     selection.normalizedClients = query.clientName.trim().toLowerCase();
-  if (query.createdFrom || query.createdBefore)
+  if (filterQuickViewByCreated) {
+    selection.hasMatchingCreatedDate = 1;
+  } else if (query.createdFrom || query.createdBefore) {
     selection.createdAt = {
       ...(query.createdFrom ? { $gte: new Date(query.createdFrom) } : {}),
       ...(query.createdBefore ? { $lt: new Date(query.createdBefore) } : {}),
     };
+  }
   const sort: Record<string, 1 | -1> = drafts
     ? { updatedAt: -1, '_id.code': 1, '_id.site': 1, '_id.date': 1 }
     : {
-        [query.dateSort?.startsWith('created') ? 'createdAt' : '_id.date']:
-          query.dateSort?.endsWith('desc') ? -1 : 1,
+        [sortByCreated ? 'createdAt' : '_id.date']:
+          query.dateSort?.endsWith('desc') || (quickView && !query.dateSort)
+            ? -1
+            : 1,
+        ...(sortQuickViewByCreated ? { '_id.date': 1 } : {}),
+        ...(quickView ? { productionCode: 1 } : {}),
         '_id.code': 1,
         '_id.site': 1,
       };
-  if (query.dateSort?.startsWith('created')) sort['_id.date'] = 1;
+  if (sortByCreated && !quickView) sort['_id.date'] = 1;
   return [
     { $match: filter },
+    ...(sortQuickViewByCreated
+      ? [
+          // Pick the first submitted menu in details order, then fall back to approval.
+          {
+            $set: {
+              createdDatePriority: {
+                $switch: {
+                  branches: [
+                    {
+                      case: { $ne: [{ $ifNull: [submittedAt, null] }, null] },
+                      then: 2,
+                    },
+                    { case: { $ne: [quickViewDate, null] }, then: 1 },
+                  ],
+                  default: 0,
+                },
+              },
+            },
+          } as PipelineStage.Set,
+          {
+            $sort: {
+              createdDatePriority: -1,
+              productionDate: 1,
+              createdAt: -1,
+              _id: 1,
+            },
+          } as PipelineStage.Sort,
+        ]
+      : []),
     {
       $group: {
         _id: {
@@ -104,7 +154,59 @@ export function productionBatchPagePipeline(
           code: { $cond: [{ $ne: [code, ''] }, code, { $toString: '$_id' }] },
         },
         ...(query.summaryOnly ? {} : { ids: { $push: '$_id' } }),
-        createdAt: { $max: { $ifNull: ['$submittedAt', '$createdAt'] } },
+        ...(quickView
+          ? { productionCode: { $first: code } }
+          : { createdAt: { $max: submittedAt } }),
+        ...(sortQuickViewByCreated
+          ? {
+              createdAt: {
+                $first: {
+                  $dateToString: {
+                    date: quickViewDate,
+                    format: '%Y-%m-%d',
+                    onNull: '',
+                  },
+                },
+              },
+            }
+          : {}),
+        ...(filterQuickViewByCreated
+          ? {
+              hasMatchingCreatedDate: {
+                $max: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $ne: [quickViewDate, null] },
+                        ...(query.createdFrom
+                          ? [
+                              {
+                                $gte: [
+                                  quickViewDate,
+                                  new Date(query.createdFrom),
+                                ],
+                              },
+                            ]
+                          : []),
+                        ...(query.createdBefore
+                          ? [
+                              {
+                                $lt: [
+                                  quickViewDate,
+                                  new Date(query.createdBefore),
+                                ],
+                              },
+                            ]
+                          : []),
+                      ],
+                    },
+                    1,
+                    0,
+                  ],
+                },
+              },
+            }
+          : {}),
         ...(drafts ? { updatedAt: { $max: '$updatedAt' } } : {}),
         clients: { $addToSet: trim('clientName') },
         ...(query.financeApprovalStatus

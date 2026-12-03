@@ -6,7 +6,7 @@ import PageHeading from '../components/PageHeading'
 import InventoryStockWarning from '../components/inventory/InventoryStockWarning'
 import { DateRangeFilter } from './UnitManagerMenuProductionRecordsPage'
 import { formatCreatedDate, formatProductionDate } from '../lib/date-format'
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { apiFetch } from '../lib/api'
 import { useChefData } from '../lib/chef-data'
@@ -119,22 +119,6 @@ type ReconciliationRow = {
 const ITEMS_PER_PAGE = 10
 
 type DateSortOrder = 'none' | 'desc' | 'asc'
-
-const matchesDateRange = (
-  value: string | undefined,
-  startDate: string,
-  endDate: string,
-) => {
-  if (!startDate && !endDate) return true
-  if (!value) return false
-  const date = value.slice(0, 10)
-  return (!startDate || date >= startDate) && (!endDate || date <= endDate)
-}
-
-const getGroupCreatedDate = (group: StoreRequestGroup) =>
-  group.items.find((item) => item.submittedAt)?.submittedAt?.slice(0, 10) ??
-  group.items.find((item) => item.approvedAt)?.approvedAt?.slice(0, 10) ??
-  ''
 
 const getStoreRequestGroupKey = (group: {
   date: string
@@ -296,15 +280,13 @@ const buildReconciliationItemKey = (
 const StorekeeperPage = () => {
   const { accessToken, user } = useAuth()
   const { fulfillStoreRequestBatch, cancelStoreRequestBatch } = useChefData()
-  const [loadError, setLoadError] = useState('')
   const [actionMessage, setActionMessage] = useState('')
-  const [groups, setGroups] = useState<StoreRequestGroup[]>([])
+  const [refreshVersion, setRefreshVersion] = useState(0)
   const [expandedGroups, setExpandedGroups] = useState<string[]>([])
   const [page, setPage] = useState(1)
   const [processingGroupKey, setProcessingGroupKey] = useState<string | null>(
     null,
   )
-  const [loading, setLoading] = useState(false)
   const [reconciliationGroup, setReconciliationGroup] =
     useState<StoreRequestGroup | null>(null)
   const [reconciliationRows, setReconciliationRows] = useState<
@@ -339,59 +321,80 @@ const StorekeeperPage = () => {
   const [productionSortOrder, setProductionSortOrder] =
     useState<DateSortOrder>('desc')
 
-  // FRONTEND VIEW: backend returns grouped requests with ingredient summary.
-  const fetchStoreRequests = useCallback(async () => {
-    if (!accessToken) {
-      setLoadError('Please log in first to load data.')
-      return
-    }
-
-    setLoading(true)
-    setLoadError('')
-    try {
-      const data = await apiFetch<{ items: StoreRequestGroup[] }>(
-        '/menu-productions/store-requests?storeRequestStatus=requested&approvalStatus=approved',
-        undefined,
-        accessToken,
-      )
-      setGroups(data.items ?? [])
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to load data.'
-      setLoadError(message)
-    } finally {
-      setLoading(false)
-    }
-  }, [accessToken])
+  const params = new URLSearchParams({
+    view: 'storekeeper-quick-view',
+    storeRequestStatus: 'requested',
+    approvalStatus: 'approved',
+    page: String(page),
+    limit: String(ITEMS_PER_PAGE),
+    dateSort: createdSortOrder === 'none'
+      ? `production-${productionSortOrder === 'asc' ? 'asc' : 'desc'}`
+      : `created-${createdSortOrder}`,
+  })
+  if (productionFilterStartDate) params.set('startDate', productionFilterStartDate)
+  if (productionFilterEndDate) params.set('endDate', productionFilterEndDate)
+  // The original filter compares UTC calendar days.
+  if (createdFilterStartDate) params.set('createdFrom', createdFilterStartDate)
+  if (createdFilterEndDate) {
+    const end = new Date(`${createdFilterEndDate}T00:00:00Z`)
+    end.setUTCDate(end.getUTCDate() + 1)
+    params.set('createdBefore', end.toISOString())
+  }
+  const query = params.toString()
+  const request = useMemo(
+    () => ({ query, page, accessToken, refreshVersion }),
+    [query, page, accessToken, refreshVersion],
+  )
+  const [result, setResult] = useState<{
+    request: typeof request
+    groups: StoreRequestGroup[]
+    total: number
+    error?: string
+  } | null>(null)
+  const currentResult = result?.request === request ? result : null
+  const groups = currentResult?.groups ?? []
+  const total = currentResult?.total ?? 0
+  const totalPages = Math.max(1, Math.ceil(total / ITEMS_PER_PAGE))
+  const loadError = accessToken
+    ? (currentResult?.error ?? '')
+    : 'Please log in first to load data.'
+  const loading = Boolean(accessToken && !currentResult)
+  const hasDateFilters = Boolean(
+    productionFilterStartDate || productionFilterEndDate ||
+    createdFilterStartDate || createdFilterEndDate,
+  )
 
   useEffect(() => {
-    fetchStoreRequests().catch(() => null)
-  }, [fetchStoreRequests])
+    if (!request.accessToken) return
 
-  const filteredGroups = groups.filter((group) => {
-    const matchesCreatedDate = group.items.some((item) =>
-      matchesDateRange(
-        item.submittedAt ?? item.approvedAt,
-        createdFilterStartDate,
-        createdFilterEndDate,
-      ),
-    )
-    const matchesProductionDate = matchesDateRange(
-      group.date,
-      productionFilterStartDate,
-      productionFilterEndDate,
-    )
-    return matchesCreatedDate && matchesProductionDate
-  }).sort((a, b) => {
-    const sortByCreated = createdSortOrder !== 'none'
-    const sortOrder = sortByCreated ? createdSortOrder : productionSortOrder
-    if (sortOrder === 'none') return 0
+    const controller = new AbortController()
+    const { signal } = controller
+    apiFetch<{ items: StoreRequestGroup[]; total: number }>(
+      `/menu-productions/store-requests?${request.query}`,
+      { signal },
+      request.accessToken,
+    ).then((data) => {
+      if (signal.aborted) return
+      const lastPage = Math.max(1, Math.ceil(data.total / ITEMS_PER_PAGE))
+      if (request.page > lastPage) {
+        setPage(lastPage)
+        return
+      }
+      setResult({ request, groups: data.items, total: data.total })
+    }).catch((error) => {
+      if (signal.aborted) return
+      setResult({
+        request,
+        groups: [],
+        total: 0,
+        error: error instanceof Error ? error.message : 'Failed to load data.',
+      })
+    })
 
-    const aDate = sortByCreated ? getGroupCreatedDate(a) : a.date
-    const bDate = sortByCreated ? getGroupCreatedDate(b) : b.date
-    const comparison = aDate.localeCompare(bDate)
-    return sortOrder === 'desc' ? -comparison : comparison
-  })
+    return () => controller.abort()
+  }, [request])
+
+  const refreshStoreRequests = () => setRefreshVersion((version) => version + 1)
 
   const clearStoreRequestNotification = useCallback(async (productionCode?: string) => {
     if (!accessToken || !user?.site) return
@@ -413,14 +416,6 @@ const StorekeeperPage = () => {
     )
     window.dispatchEvent(new CustomEvent('refresh-notifications'))
   }, [accessToken, user?.site])
-
-  useEffect(() => {
-    const nextTotalPages = Math.max(
-      1,
-      Math.ceil(filteredGroups.length / ITEMS_PER_PAGE),
-    )
-    setPage((prev) => Math.min(prev, nextTotalPages))
-  }, [filteredGroups.length])
 
   const getGroupKey = (group: StoreRequestGroup) =>
     `${group.date}__${group.productionCode ?? 'no-code'}`
@@ -644,7 +639,6 @@ const StorekeeperPage = () => {
 
   const openReconciliationModal = (group: StoreRequestGroup) => {
     setActionMessage('')
-    setLoadError('')
     setReconciliationGroup(group)
     setReconciliationRows(toReconciliationRows(group))
     setReconciliationNote('')
@@ -656,7 +650,6 @@ const StorekeeperPage = () => {
     menu: StoreRequestMenu,
   ) => {
     setActionMessage('')
-    setLoadError('')
     setCancellationGroup(group)
     setCancellationMenu(menu)
     setCancellationReason('')
@@ -838,7 +831,6 @@ const StorekeeperPage = () => {
     }
 
     setReconciliationError('')
-    setLoadError('')
     setProcessingGroupKey(groupKey)
     try {
       await fulfillStoreRequestBatch({
@@ -846,12 +838,12 @@ const StorekeeperPage = () => {
         items: payloadItems,
         note: reconciliationNote.trim() || undefined,
       })
+      refreshStoreRequests()
       await clearStoreRequestNotification(reconciliationGroup.productionCode)
       const label = reconciliationGroup.productionCode
         ? `${reconciliationGroup.date} (${reconciliationGroup.productionCode})`
         : reconciliationGroup.date
       setActionMessage(`Ingredient issuance for ${label} completed.`)
-      await fetchStoreRequests()
       setExpandedGroups((prev) => prev.filter((item) => item !== groupKey))
       setReconciliationGroup(null)
       setReconciliationRows([])
@@ -867,7 +859,7 @@ const StorekeeperPage = () => {
         message.toLowerCase().includes('already processed') ||
         message.toLowerCase().includes('already completed or cancelled')
       ) {
-        await fetchStoreRequests()
+        refreshStoreRequests()
         setExpandedGroups((prev) => prev.filter((item) => item !== groupKey))
       }
     } finally {
@@ -893,16 +885,15 @@ const StorekeeperPage = () => {
     }
 
     setCancellationError('')
-    setLoadError('')
     setProcessingGroupKey(groupKey)
     try {
       await cancelStoreRequestBatch({
         menuProductionIds,
         reason,
       })
+      refreshStoreRequests()
       await clearStoreRequestNotification(cancellationGroup.productionCode)
       setActionMessage(`Store request for ${cancellationMenu.menuName} cancelled.`)
-      await fetchStoreRequests()
       setExpandedGroups((prev) => prev.filter((item) => item !== groupKey))
       setCancellationGroup(null)
       setCancellationMenu(null)
@@ -917,12 +908,6 @@ const StorekeeperPage = () => {
       setProcessingGroupKey(null)
     }
   }
-
-  const totalPages = Math.max(1, Math.ceil(filteredGroups.length / ITEMS_PER_PAGE))
-  const paginatedGroups = filteredGroups.slice(
-    (page - 1) * ITEMS_PER_PAGE,
-    page * ITEMS_PER_PAGE,
-  )
 
   return (
     <div className="space-y-6">
@@ -1008,7 +993,7 @@ const StorekeeperPage = () => {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-md border-b border-border bg-white px-5 py-4 text-xs">
           <span className="text-muted">
-            Showing {paginatedGroups.length} of {filteredGroups.length} production batches
+            {loading ? 'Loading production batches...' : `Showing ${groups.length} of ${total} production batches`}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -1020,12 +1005,12 @@ const StorekeeperPage = () => {
               Prev
             </button>
             <span className="text-xs font-semibold text-foreground">
-              Page {page} / {totalPages}
+              {loading ? `Page ${page}` : `Page ${page} / ${totalPages}`}
             </span>
             <button
               type="button"
               onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))}
-              disabled={page === totalPages || loading}
+              disabled={page >= totalPages || loading}
               className="rounded-md border border-border bg-background px-3 py-2 text-xs font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-60"
             >
               Next
@@ -1045,35 +1030,39 @@ const StorekeeperPage = () => {
               </tr>
             </thead>
             <LoadingTableBody
-              key={JSON.stringify([page, createdFilterStartDate, createdFilterEndDate, productionFilterStartDate, productionFilterEndDate, createdSortOrder, productionSortOrder])}
+              key={query}
               loading={loading}
               columns={5}
-              rowCount={filteredGroups.length}
+              rowCount={groups.length}
               label="Loading store requests..."
               error={loadError}
-              onRetry={() => { void fetchStoreRequests() }}
+              onRetry={refreshStoreRequests}
             >
-              {filteredGroups.length === 0 ? (
+              {groups.length === 0 ? (
                 <tr className="border-t border-border">
                   <td colSpan={5} className="px-5 py-10 text-center text-muted">
-                    {groups.length === 0
-                      ? 'No production menus in store request yet.'
-                      : 'No production menus match the selected filters.'}
+                    {hasDateFilters
+                      ? 'No production menus match the selected filters.'
+                      : 'No production menus in store request yet.'}
                   </td>
                 </tr>
               ) : (
-                paginatedGroups.map((group, index) => {
+                groups.map((group, index) => {
                   const groupKey = getGroupKey(group)
                   const isExpanded = expandedGroups.includes(groupKey)
-                  const summaryItems = aggregateStoreRequestSummary(
-                    group.summary ?? [],
-                  )
-                  const ingredientRows = group.items.flatMap((menu) => menu.ingredients ?? [])
-                  const productionSummaryItems = aggregateStoreRequestSummary(
-                    ingredientRows.length ? ingredientRows : group.summary ?? [],
-                    false,
-                    true,
-                  )
+                  const summaryItems = isExpanded
+                    ? aggregateStoreRequestSummary(group.summary ?? [])
+                    : []
+                  const ingredientRows = isExpanded
+                    ? group.items.flatMap((menu) => menu.ingredients ?? [])
+                    : []
+                  const productionSummaryItems = isExpanded
+                    ? aggregateStoreRequestSummary(
+                        ingredientRows.length ? ingredientRows : group.summary ?? [],
+                        false,
+                        true,
+                      )
+                    : []
 
                   return (
                     <Fragment key={groupKey}>

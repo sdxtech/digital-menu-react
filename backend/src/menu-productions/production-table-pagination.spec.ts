@@ -202,6 +202,53 @@ describe('Production table pagination', () => {
     expect(pipeline.filter((stage) => '$match' in stage)).toHaveLength(1);
   });
 
+  it('loads all menus of Quick View batches and counts the same date matches before pagination', async () => {
+    const query = plainToInstance(ListMenuProductionsQueryDto, {
+      view: 'storekeeper-quick-view',
+      storeRequestStatus: 'requested',
+      approvalStatus: 'approved',
+      page: '2',
+      limit: '10',
+      createdFrom: '2026-10-01',
+      createdBefore: '2026-10-02T00:00:00.000Z',
+      dateSort: 'created-desc',
+    });
+    expect(await validate(query)).toEqual([]);
+
+    const { model, service } = setup();
+    const result = await service.buildStoreRequestGroups(query, 'SITE-A');
+    expect(result.items[0].items).toHaveLength(2);
+    expect(result.total).toBe(5000);
+    const pipeline = model.aggregate.mock.calls[0][0];
+    expect(pipeline[0]).toEqual({
+      $match: {
+        isDraft: { $ne: true },
+        $and: [{ site: 'SITE-A' }],
+        storeRequestStatus: 'requested',
+      },
+    });
+    const facet = pipeline.find(
+      (stage): stage is PipelineStage.Facet => '$facet' in stage,
+    );
+    const selection = { $match: { hasMatchingCreatedDate: 1 } };
+    expect(facet?.$facet.items).toEqual([
+      selection,
+      {
+        $sort: {
+          createdAt: -1,
+          '_id.date': 1,
+          productionCode: 1,
+          '_id.code': 1,
+          '_id.site': 1,
+        },
+      },
+      { $skip: 10 },
+      { $limit: 10 },
+      { $project: { ids: 1 } },
+    ]);
+    expect(facet?.$facet.total).toEqual([selection, { $count: 'count' }]);
+  });
+
   it('keeps legacy reads free of production-code backfill queries', async () => {
     const { model, service } = setup();
     const result = await service.buildStoreRequestGroups({}, 'SITE-A');
