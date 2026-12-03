@@ -5,6 +5,8 @@ type RecipeStatus = 'draft' | 'active'
 type ApprovalStatus = '' | 'pending' | 'approved' | 'rejected'
 
 type RecipeFiltersProps = {
+  layout?: 'flex' | 'contents'
+  showSearchButton?: boolean
   searchTerm: string
   onSearchChange: (value: string) => void
   onSearch: () => void
@@ -25,6 +27,8 @@ const fieldClassName =
   'h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm text-primary shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20'
 
 const RecipeFilters = ({
+  layout = 'flex',
+  showSearchButton = true,
   searchTerm,
   onSearchChange,
   onSearch,
@@ -97,9 +101,11 @@ const RecipeFilters = ({
   ]
 
   return (
-    <div ref={containerRef} className="flex flex-wrap items-center gap-3 py-2">
+    <div ref={containerRef} className={layout === 'contents'
+      ? 'contents [&>div]:!w-full [&>div]:min-w-0 [&>form>div]:!w-full [&>form>div]:!min-w-0'
+      : 'flex flex-wrap items-center gap-3 py-2'}>
       <form
-        className="flex w-full items-center gap-3 sm:w-auto"
+        className={layout === 'contents' ? 'contents' : 'flex w-full items-center gap-3 sm:w-auto'}
         onSubmit={(event) => {
           event.preventDefault()
           setOpenField(null)
@@ -118,12 +124,12 @@ const RecipeFilters = ({
             className={fieldClassName}
           />
         </div>
-        <button
+        {showSearchButton ? <button
           type="submit"
           className="h-10 shrink-0 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white"
         >
           Search
-        </button>
+        </button> : null}
       </form>
       {fields.map((field) => (
         <div key={field.key} className={`relative w-full text-sm ${field.widthClassName} ${field.key === 'status' ? 'order-1' : 'order-3'}`}>
