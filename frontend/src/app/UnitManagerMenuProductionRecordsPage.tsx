@@ -406,6 +406,7 @@ const UnitManagerMenuProductionRecordsPage = ({
   title?: string
 }) => {
   const { accessToken, user } = useAuth()
+  const isUnitManager = user?.role === 'unit-manager'
   const canDeleteMpr = user?.role === 'superadmin'
   const [financeSites, setFinanceSites] = useState<Array<{ code: string; name: string }>>([])
   const [financeSiteError, setFinanceSiteError] = useState('')
@@ -854,7 +855,9 @@ const UnitManagerMenuProductionRecordsPage = ({
 
         <div className="!mt-2 rounded-md border border-border bg-surface shadow-sm">
           <div className="border-b border-border px-5 py-4">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className={isUnitManager
+              ? 'grid grid-cols-1 items-start gap-3 sm:grid-cols-2 md:grid-cols-6 [&>input]:!w-full [&>select]:!w-full [&>div]:!w-full [&>div]:min-w-0 [&>div>button]:w-full'
+              : 'flex flex-wrap items-center gap-3'}>
               {enableSiteSelection ? (
                 <div className="w-full sm:w-60">
                   <label className="sr-only" htmlFor="executive-production-site">
@@ -969,15 +972,18 @@ const UnitManagerMenuProductionRecordsPage = ({
                         <p role="status" className="mt-2 text-sm font-semibold text-success">{deleteMessage}</p>
                       ) : null}
           </div>
+          <div className={isUnitManager ? 'mt-2 px-6 pb-6 pt-2' : undefined}>
           <TablePagination
             page={page}
             totalPages={totalPages}
             onPageChange={setPage}
             loading={loading}
             summary={`Showing ${paginatedRecords.length} of ${recordTotal} tracked production batches`}
-            className="border-b border-border bg-white px-5 py-4"
+            className={isUnitManager ? undefined : 'border-b border-border bg-white px-5 py-4'}
           />
-          <div className="max-w-full overflow-x-auto">
+          <div className={isUnitManager
+            ? 'mt-4 max-w-full overflow-x-auto rounded-md border border-border'
+            : 'max-w-full overflow-x-auto'}>
             <table className="dm-table min-w-full bg-white text-sm">
               <thead className="bg-background">
                 <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
@@ -1646,6 +1652,7 @@ const UnitManagerMenuProductionRecordsPage = ({
                 )}
               </LoadingTableBody>
             </table>
+          </div>
           </div>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import RecipeCategoryFilter from '../components/RecipeCategoryFilter'
 import LoadingTableBody from '../components/LoadingTableBody'
 import { applyProductionTableFilters } from '../lib/production-table-query'
 import ProductionBulkExportButton from '../components/ProductionBulkExportButton'
@@ -274,6 +275,17 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
   const [approvalFilter, setApprovalFilter] = useState<'' | ApprovalStatus>(
     corporateOnly ? 'pending' : '',
   )
+  const [recipeCategory, setRecipeCategory] = useState('')
+  const [searchTerms, setSearchTerms] = useState({ recipes: '', 'menu-productions': '' })
+  const [appliedSearch, setAppliedSearch] = useState(searchTerms)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setAppliedSearch(searchTerms)
+      setRecipePage(1)
+      setMenuPage(1)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchTerms])
   const [recipes, setRecipes] = useState<Recipe[]>([])
   const [recipeTotal, setRecipeTotal] = useState(0)
   const approvalRequestId = useRef(0)
@@ -436,12 +448,15 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
           recipeParams.set('sites', corporateSiteCodes.join(','))
         }
       } else if (selectedSite) recipeParams.set('site', selectedSite)
+      if (recipeCategory) recipeParams.set('category', recipeCategory)
+      if (appliedSearch.recipes.trim()) recipeParams.set('search', appliedSearch.recipes.trim())
       recipeParams.set('strictSite', 'true')
       recipeParams.set('page', String(recipePage))
       recipeParams.set('limit', String(ITEMS_PER_PAGE))
       if (approvalFilter) recipeParams.set('approvalStatus', approvalFilter)
 
       const menuParams = new URLSearchParams({ view: 'approval', page: String(menuPage), limit: String(ITEMS_PER_PAGE) })
+      if (appliedSearch['menu-productions'].trim()) menuParams.set('search', appliedSearch['menu-productions'].trim())
       applyProductionTableFilters(menuParams, { productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort })
       menuParams.set('site', selectedSite)
       if (approvalFilter) menuParams.set('approvalStatus', approvalFilter)
@@ -489,7 +504,7 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
     } finally {
       if (requestId === approvalRequestId.current && !signal?.aborted) setLoading(false)
     }
-  }, [accessToken, approvalFilter, corporateOnly, recipePage, selectedSite, hasApprovalScope, corporateSettings.loading, corporateSettings.error, corporateSiteCodes, selectedCorporateSites, isCorporateSite, activeSection, menuPage, productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort])
+  }, [recipeCategory, appliedSearch, accessToken, approvalFilter, corporateOnly, recipePage, selectedSite, hasApprovalScope, corporateSettings.loading, corporateSettings.error, corporateSiteCodes, selectedCorporateSites, isCorporateSite, activeSection, menuPage, productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort])
 
   useEffect(() => {
     fetchSites().catch(() => null)
@@ -759,6 +774,77 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
     })
   }
 
+  const scopeFilters = (
+    <>
+
+            <input
+              type="search"
+              aria-label={activeSection === 'recipes' ? 'Search recipes' : 'Search menu productions'}
+              placeholder={activeSection === 'recipes' ? 'Search recipes...' : 'Search productions...'}
+              value={searchTerms[activeSection]}
+              onChange={(event) => setSearchTerms((current) => ({ ...current, [activeSection]: event.target.value }))}
+              className="h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20 sm:w-60"
+            />
+      {activeSection === 'recipes' ? (
+        <RecipeCategoryFilter
+          value={recipeCategory}
+          onChange={(category) => {
+            setRecipeCategory(category)
+            setRecipePage(1)
+          }}
+        />
+      ) : null}
+      <div className="w-full sm:w-40">
+        <label className="sr-only">Site</label>
+        {corporateOnly ? (
+          <SiteMultiSelect
+            options={siteOptions}
+            selected={selectedCorporateSites}
+            onChange={(sites) => {
+              setSelectedCorporateSites(sites)
+              setRecipePage(1)
+            }}
+            disabled={corporateSettings.loading || Boolean(corporateSettings.error)}
+          />
+        ) : <select
+          aria-label="Site"
+          value={selectedSite}
+          onChange={(event) => {
+            setSelectedSite(event.target.value)
+            setRecipePage(1)
+          }}
+          className="h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+        >
+          <option value="">Select site</option>
+          {siteOptions.map((site) => (
+            <option key={site.code} value={site.code}>
+              {site.name || site.code}
+            </option>
+          ))}
+        </select>}
+      </div>
+      <div className="w-full sm:w-40">
+        <label className="sr-only">
+          Approval status
+        </label>
+        <select
+          aria-label="Approval status"
+          value={approvalFilter}
+          onChange={(event) => {
+            setApprovalFilter(event.target.value as '' | ApprovalStatus)
+            setRecipePage(1)
+          }}
+          className="h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+        >
+          <option value="">{corporateOnly ? 'All status' : 'All status'}</option>
+          <option value="pending">Submitted</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+        </select>
+      </div>
+    </>
+  )
+
   return (
     <div className="space-y-6">
       {editingRecipe ? (
@@ -797,71 +883,25 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
       </div>
 
       <div className="!mt-2 rounded-md border border-border bg-surface shadow-sm">
+        {activeSection === 'recipes' ? (
         <div className="space-y-2 border-b border-border px-5 py-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="w-full max-w-xs">
-              <label className="text-xs font-medium text-muted">Site</label>
-              {corporateOnly ? (
-                <SiteMultiSelect
-                  options={siteOptions}
-                  selected={selectedCorporateSites}
-                  onChange={(sites) => {
-                    setSelectedCorporateSites(sites)
-                    setRecipePage(1)
-                  }}
-                  disabled={corporateSettings.loading || Boolean(corporateSettings.error)}
-                />
-              ) : <select
-                value={selectedSite}
-                onChange={(event) => {
-                  setSelectedSite(event.target.value)
-                  setRecipePage(1)
-                }}
-                className="mt-2 h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-              >
-                <option value="">Select site</option>
-                {siteOptions.map((site) => (
-                  <option key={site.code} value={site.code}>
-                    {site.name || site.code}
-                  </option>
-                ))}
-              </select>}
-            </div>
-            <div className="w-full max-w-xs">
-              <label className="text-xs font-medium text-muted">
-                Approval status
-              </label>
-              <select
-                value={approvalFilter}
-                onChange={(event) => {
-                  setApprovalFilter(event.target.value as '' | ApprovalStatus)
-                  setRecipePage(1)
-                }}
-                className="mt-2 h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-              >
-                <option value="">{corporateOnly ? 'All status' : 'All status'}</option>
-                <option value="pending">Submitted</option>
-                <option value="approved">Approved</option>
-                <option value="rejected">Rejected</option>
-              </select>
-            </div>
-          </div>
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 md:grid-cols-6 [&>input]:!w-full [&>select]:!w-full [&>div]:!w-full [&>div]:min-w-0 [&>div>button]:w-full">{scopeFilters}</div>
           {error ? <p className="text-xs font-medium text-red-600">{error}</p> : null}
           {message ? (
             <p className="text-xs font-medium text-primary">{message}</p>
           ) : null}
         </div>
+        ) : null}
         {activeSection === 'recipes' ? (
-        <section className="min-w-0">
+        <section className="mt-2 min-w-0 px-6 pb-6 pt-2">
           <TablePagination
             page={recipePage}
             totalPages={recipeTotalPages}
             loading={loading}
             onPageChange={setRecipePage}
             summary={`Showing ${recipes.length} of ${recipeTotal} recipes`}
-            className="border-b border-border bg-white px-5 py-4"
           />
-          <div className="max-w-full overflow-x-auto">
+          <div className="mt-4 max-w-full overflow-x-auto rounded-md border border-border">
             <table className="dm-table min-w-full text-sm">
               <thead className="bg-background">
                 <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
@@ -1118,15 +1158,17 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
           </div>
         </section>
       ) : (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
+        <section className="space-y-2">
+          <div className="border-b border-border px-5 py-4">
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 md:grid-cols-6 [&>input]:!w-full [&>select]:!w-full [&>div]:!w-full [&>div]:min-w-0 [&>div>button]:w-full">
+            {scopeFilters}
             <label htmlFor="superadmin-production-client" className="sr-only">Client Name</label>
             <select
               id="superadmin-production-client"
               value={clientName}
               onChange={(event) => setClientName(event.target.value)}
               disabled={loading}
-              className="h-10 rounded-lg border border-border bg-white px-3 text-sm"
+              className="h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20 sm:w-40"
             >
               <option value="">All clients</option>
               {clientOptions.map((client) => <option key={client} value={client}>{client}</option>)}
@@ -1151,7 +1193,7 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
             />
             <button
               type="button"
-              onClick={() => { setProductionDateFrom(''); setProductionDateTo(''); setCreatedDateFrom(''); setCreatedDateTo(''); setClientName(''); setDateSort('production-desc') }}
+              onClick={() => { setProductionDateFrom(''); setProductionDateTo(''); setCreatedDateFrom(''); setCreatedDateTo(''); setSearchTerms((current) => ({ ...current, 'menu-productions': '' })); setClientName(''); setDateSort('production-desc') }}
               className="h-10 rounded-lg border border-primary bg-primary px-3 py-2 text-xs font-medium text-white hover:bg-primary/90"
             >Reset filters</button>
             <ProductionBulkExportButton
@@ -1170,14 +1212,16 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
               buildBatch={buildMenuProductionApprovalSheets}
             />
           </div>
-          <div className="p-6">
+          {error ? <p className="mt-2 text-xs font-medium text-red-600">{error}</p> : null}
+          {message ? <p className="mt-2 text-xs font-medium text-primary">{message}</p> : null}
+          </div>
+          <div className="px-6 pb-6 pt-2">
           <TablePagination
             page={menuPage}
             totalPages={menuTotalPages}
             loading={loading}
             onPageChange={setMenuPage}
             summary={`Showing ${paginatedMenuGroups.length} of ${menuTotal} production batches`}
-            className="border-b border-border bg-white px-5 py-4"
           />
           <div className="mt-4 overflow-hidden rounded-md border border-border">
             <table className="dm-table !w-full !table-fixed bg-white text-sm [&_td]:!whitespace-normal [&_th]:!whitespace-normal">

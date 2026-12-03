@@ -1,3 +1,4 @@
+import RecipeCategoryFilter from '../components/RecipeCategoryFilter'
 import LoadingTableBody from '../components/LoadingTableBody'
 import { applyProductionTableFilters } from '../lib/production-table-query'
 import ProductionBulkExportButton from '../components/ProductionBulkExportButton'
@@ -216,6 +217,17 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
   const [expandedGroups, setExpandedGroups] = useState<string[]>([])
   const [recipePage, setRecipePage] = useState(1)
   const [menuGroupPage, setMenuGroupPage] = useState(1)
+  const [recipeCategory, setRecipeCategory] = useState('')
+  const [searchTerms, setSearchTerms] = useState({ recipes: '', 'menu-productions': '' })
+  const [appliedSearch, setAppliedSearch] = useState(searchTerms)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setAppliedSearch(searchTerms)
+      setRecipePage(1)
+      setMenuGroupPage(1)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchTerms])
   const [productionDateFrom, setProductionDateFrom] = useState('')
   const [productionDateTo, setProductionDateTo] = useState('')
   const [createdDateFrom, setCreatedDateFrom] = useState('')
@@ -238,8 +250,11 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
         page: String(recipePage),
         limit: String(RECIPE_ITEMS_PER_PAGE),
       })
+      if (recipeCategory) recipeParams.set('category', recipeCategory)
+      if (appliedSearch.recipes.trim()) recipeParams.set('search', appliedSearch.recipes.trim())
       if (corporateOnly && selectedSite) recipeParams.set('site', selectedSite)
       const menuParams = new URLSearchParams({ approvalStatus: 'pending', view: 'approval', page: String(menuGroupPage), limit: String(MENU_GROUP_ITEMS_PER_PAGE) })
+      if (appliedSearch['menu-productions'].trim()) menuParams.set('search', appliedSearch['menu-productions'].trim())
       applyProductionTableFilters(menuParams, { productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort })
       const recipesData = activeSection === 'recipes' ? await apiFetch<{ items: Recipe[]; total: number }>(
         `/recipes?${recipeParams.toString()}`,
@@ -280,7 +295,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
     } finally {
       if (requestId === approvalRequestId.current && !signal?.aborted) setLoadingApprovals(false)
     }
-  }, [accessToken, corporateOnly, recipePage, selectedSite, corporateSettings.loading, corporateSettings.error, activeSection, menuGroupPage, productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort])
+  }, [recipeCategory, appliedSearch, accessToken, corporateOnly, recipePage, selectedSite, corporateSettings.loading, corporateSettings.error, activeSection, menuGroupPage, productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort])
 
   useEffect(() => {
     setActionError('')
@@ -538,6 +553,9 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
     Math.ceil(menuProductionTotal / MENU_GROUP_ITEMS_PER_PAGE),
   )
   const paginatedMenuGroups = filteredMenuProductionGroups
+  const showCardHeader = activeSection === 'recipes' ||
+    (corporateOnly && (isCorporateSite || assignedSites.length > 0)) ||
+    corporateSettings.loading || Boolean(corporateSettings.error || actionError || actionMessage)
 
   return (
     <div className="w-full pb-2">
@@ -695,7 +713,27 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
         ) : null}
 
         <div className="!mt-2 rounded-md border border-border bg-surface shadow-sm">
+        {showCardHeader ? (
         <div className="space-y-2 border-b border-border px-5 py-4">
+          {activeSection === 'recipes' ? (
+            <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 md:grid-cols-6 [&>input]:!w-full [&>select]:!w-full [&>div]:!w-full [&>div]:min-w-0 [&>div>button]:w-full">
+            <input
+              type="search"
+              aria-label="Search recipes"
+              placeholder="Search recipes..."
+              value={searchTerms[activeSection]}
+              onChange={(event) => setSearchTerms((current) => ({ ...current, [activeSection]: event.target.value }))}
+              className="h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20 sm:w-60"
+            />
+            <RecipeCategoryFilter
+              value={recipeCategory}
+              onChange={(category) => {
+                setRecipeCategory(category)
+                setRecipePage(1)
+              }}
+            />
+            </div>
+          ) : null}
           {corporateOnly && (isCorporateSite || assignedSites.length > 0) ? (
             <label className="mt-2 block max-w-sm text-sm font-medium text-foreground">
               Site
@@ -732,20 +770,15 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
             </p>
           ) : null}
         </div>
+        ) : null}
         {activeSection === 'recipes' ? (
-          <div className="p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold">Recipe Approval</h2>
-              </div>
-            </div>
+          <div className="mt-2 px-6 pb-6 pt-2">
             <TablePagination
               page={recipePage}
               totalPages={recipeTotalPages}
               loading={loadingApprovals}
               onPageChange={setRecipePage}
               summary={`Showing ${pendingRecipes.length} of ${recipeTotal} recipes`}
-              className="mt-4"
             />
             <div className="mt-4 max-w-full overflow-x-auto rounded-md border border-border">
               <table className="dm-table min-w-full bg-white text-sm">
@@ -1004,13 +1037,16 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
             </div>
           </div>
         ) : (
-          <div className="!mt-2 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold">Menu Production Approval</h2>
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
+          <div className="space-y-2">
+            <div className="grid grid-cols-1 items-start gap-3 border-b border-border px-5 py-4 sm:grid-cols-2 md:grid-cols-6 [&>input]:!w-full [&>select]:!w-full [&>div]:!w-full [&>div]:min-w-0 [&>div>button]:w-full">
+            <input
+              type="search"
+              aria-label="Search menu productions"
+              placeholder="Search productions..."
+              value={searchTerms[activeSection]}
+              onChange={(event) => setSearchTerms((current) => ({ ...current, [activeSection]: event.target.value }))}
+              className="h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20 sm:w-60"
+            />
               <div className="w-full sm:w-60">
                 <label htmlFor="menu-production-approval-client" className="sr-only">Client Name</label>
                 <select
@@ -1058,6 +1094,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                   setProductionDateTo('')
                   setCreatedDateFrom('')
                   setCreatedDateTo('')
+                  setSearchTerms((current) => ({ ...current, 'menu-productions': '' }))
                   setClientName('')
                   setDateSort('production-desc')
                 }}
@@ -1080,7 +1117,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                 buildBatch={buildMenuProductionApprovalSheets}
               />
             </div>
-            <div className="p-6">
+            <div className="px-6 pb-6 pt-2">
             <TablePagination
               page={menuGroupPage}
               loading={loadingApprovals}
