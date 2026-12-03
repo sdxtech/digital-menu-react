@@ -1,3 +1,4 @@
+import StorekeeperProductionInformation from '../components/StorekeeperProductionInformation'
 import type { SummaryPrintMenu } from '../lib/ingredient-summary-print'
 import { buildIngredientSummaryExportRows } from '../lib/ingredient-summary-export'
 import { productionQuantityExportCells } from '../lib/production-quantity-export'
@@ -1026,13 +1027,15 @@ const StorekeeperPage = () => {
                 <th className="px-3 py-1.5 font-semibold">Created Date</th>
                 <th className="px-3 py-1.5 font-semibold">Production date</th>
                 <th className="px-3 py-1.5 font-semibold">Production code</th>
+                <th className="px-3 py-1.5 font-semibold">Client</th>
                 <th className="px-3 py-1.5 font-semibold">Store request status</th>
+                <th className="w-px whitespace-nowrap px-3 py-1.5 font-semibold">Action</th>
               </tr>
             </thead>
             <LoadingTableBody
               key={query}
               loading={loading}
-              columns={5}
+              columns={7}
               rowCount={groups.length}
               label="Loading store requests..."
               error={loadError}
@@ -1040,7 +1043,7 @@ const StorekeeperPage = () => {
             >
               {groups.length === 0 ? (
                 <tr className="border-t border-border">
-                  <td colSpan={5} className="px-5 py-10 text-center text-muted">
+                  <td colSpan={7} className="px-5 py-10 text-center text-muted">
                     {hasDateFilters
                       ? 'No production menus match the selected filters.'
                       : 'No production menus in store request yet.'}
@@ -1050,9 +1053,7 @@ const StorekeeperPage = () => {
                 groups.map((group, index) => {
                   const groupKey = getGroupKey(group)
                   const isExpanded = expandedGroups.includes(groupKey)
-                  const summaryItems = isExpanded
-                    ? aggregateStoreRequestSummary(group.summary ?? [])
-                    : []
+                  const summaryItems = aggregateStoreRequestSummary(group.summary ?? [])
                   const ingredientRows = isExpanded
                     ? group.items.flatMap((menu) => menu.ingredients ?? [])
                     : []
@@ -1085,14 +1086,19 @@ const StorekeeperPage = () => {
                         <td className="px-3 py-1.5 text-xs font-bold text-black">
                           {group.productionCode ?? '-'}
                         </td>
+                        <td className="px-3 py-1.5 text-xs font-bold text-black">
+                          {Array.from(new Set(group.items.map((item) => item.clientName?.trim()).filter(Boolean))).join(', ') || '-'}
+                        </td>
                         <td className="px-3 py-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex items-center gap-2 text-sm">
-                              <span>Requested</span>
-                              <span className="rounded-full bg-primary-soft px-2 py-1 text-xs font-semibold text-primary">
-                                {group.items.length} menus
-                              </span>
-                            </div>
+                          <div className="flex items-center gap-2 text-sm">
+                            <span>Requested</span>
+                            <span className="rounded-full bg-primary-soft px-2 py-1 text-xs font-semibold text-primary">
+                              {group.items.length} menus
+                            </span>
+                          </div>
+                        </td>
+                        <td className="w-px whitespace-nowrap px-3 py-1.5">
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
                               onClick={(event) => {
@@ -1103,50 +1109,38 @@ const StorekeeperPage = () => {
                             >
                               {isExpanded ? 'Hide details' : 'View details'}
                             </button>
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                handleExportMenusByDate(group)
+                              }}
+                              className="rounded-md border border-success bg-white px-3 py-1 text-xs font-semibold text-success hover:bg-success/10"
+                            >
+                              <span className="flex items-center gap-2">
+                                <i className="bi bi-download text-sm" aria-hidden="true" />
+                                <span>Export</span>
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                openReconciliationModal(group)
+                              }}
+                              disabled={processingGroupKey === groupKey || group.items.length === 0 || summaryItems.length === 0}
+                              className="rounded-md bg-primary px-3 py-1 text-xs font-semibold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {processingGroupKey === groupKey ? 'Completing...' : 'Complete'}
+                            </button>
                           </div>
                         </td>
                       </tr>
                       {isExpanded ? (
                         <tr className="border-t border-border bg-background">
-                          <td colSpan={5} className="px-4 py-4">
+                          <td colSpan={7} className="px-4 py-4">
                             <div className="space-y-6">
-                              <div className="flex flex-wrap items-center justify-between gap-3">
-                                <div>
-                                  <p className="text-xs text-muted">
-                                    Request details
-                                  </p>
-                                  <p className="mt-2 text-sm font-bold text-black">
-                                    Production date: {formatProductionDate(group.date)}
-                                  </p>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleExportMenusByDate(group)}
-                                    className="rounded-md border border-success bg-white px-4 py-2 text-xs font-semibold text-success shadow-sm hover:bg-success/10"
-                                  >
-                                    <span className="flex items-center gap-2">
-                                      <i className="bi bi-download text-sm" aria-hidden="true" />
-                                      <span>Export</span>
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openReconciliationModal(group)}
-                                    disabled={
-                                      processingGroupKey === groupKey ||
-                                      group.items.length === 0 ||
-                                      summaryItems.length === 0
-                                    }
-                                    className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
-                                  >
-                                    {processingGroupKey === groupKey
-                                      ? 'Completing...'
-                                      : 'Complete with actual qty'}
-                                  </button>
-                                </div>
-                              </div>
-
+                              <StorekeeperProductionInformation group={group} />
                               <div className="space-y-4">
                                 <div className="rounded-md border border-border bg-surface p-4">
                                   <p className="text-xs text-muted">

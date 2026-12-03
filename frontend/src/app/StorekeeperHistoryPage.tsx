@@ -1,3 +1,4 @@
+import StorekeeperProductionInformation from '../components/StorekeeperProductionInformation'
 import type { SummaryPrintMenu } from '../lib/ingredient-summary-print'
 import { productionQuantityExportCells } from '../lib/production-quantity-export'
 import { buildIngredientSummaryExportRows } from '../lib/ingredient-summary-export'
@@ -694,14 +695,7 @@ const StorekeeperHistoryPage = () => {
                         <tr className="border-t border-border bg-background">
                           <td colSpan={6} className="px-4 py-4">
                             <div className="space-y-6">
-                              <div>
-                                <p className="text-xs text-muted">
-                                  History details
-                                </p>
-                                <p className="mt-2 text-sm font-bold text-black">
-                                  Production date: {formatProductionDate(group.date)}
-                                </p>
-                              </div>
+                              <StorekeeperProductionInformation group={group} />
 
                               <div className="space-y-4">
                                 <div className="rounded-md border border-border bg-surface p-4">
