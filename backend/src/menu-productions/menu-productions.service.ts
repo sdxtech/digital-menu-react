@@ -3555,7 +3555,11 @@ export class MenuProductionsService implements OnModuleInit {
       const menus = ids.length
         ? await this.menuProductionModel
             .find({ $and: [filter, { _id: { $in: ids } }] })
-            .sort({ productionDate: 1, createdAt: -1 })
+            .sort({
+              productionDate: 1,
+              createdAt: -1,
+              ...(query.view === 'storekeeper-quick-view' ? { _id: 1 } : {}),
+            })
             .lean()
         : [];
       const groups = await this.buildGroupedStoreRequestsFromMenus(
