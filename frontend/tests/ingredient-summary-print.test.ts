@@ -103,10 +103,13 @@ test('PDF highlights every duplicate product code row across vendors and preserv
   }
 })
 
-test('PDF repeats SR information in the table header and restores the page title after printing or failure', () => {
+test('PDF shows SR information before the repeating column header and restores the page title after printing or failure', () => {
   const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
   try {
-    for (const failPrint of [false, true]) {
+    for (const [failPrint, firstColumn] of [
+      [false, 'Product Type'], [true, 'Product Type'],
+      [false, 'Client Name'], [true, 'Client Name'],
+    ] as const) {
       const elements: Array<{ textContent: string; className: string; children: unknown[] }> = []
       const createElement = () => {
         const element = {
@@ -136,26 +139,27 @@ test('PDF repeats SR information in the table header and restores the page title
               assert.ok(elements.some((element) => element.textContent === 'Chef One'))
               assert.ok(elements.some((element) => element.textContent === 'Production Code'))
               assert.ok(elements.some((element) => element.textContent === 'MPR001, MPR002'))
-              assert.equal(printDocument.body.children.length, 1)
-              const mainTable = printDocument.body.children[0] as typeof elements[number]
+              assert.equal(printDocument.body.children.length, 2)
+              const information = printDocument.body.children[0] as typeof elements[number]
+              const mainTable = printDocument.body.children[1] as typeof elements[number]
               const columns = mainTable.children[0] as typeof elements[number]
               assert.deepEqual(columns.children.map(column =>
                 (column as { style: { width: string } }).style.width),
                 ['3%', '10%', '39%', '21.6%', '6.35%', '7.35%', '6.35%', '6.35%'])
               const repeatedHead = mainTable.children[1] as typeof elements[number]
-              assert.equal(repeatedHead.children.length, 2)
-              const informationRow = repeatedHead.children[0] as typeof elements[number]
-              const informationCell = informationRow.children[0] as typeof elements[number] & { colSpan: number }
-              assert.equal(informationCell.className, 'summary-information')
-              assert.equal(informationCell.colSpan, 8)
-              assert.equal((informationCell.children[0] as typeof elements[number]).textContent, 'Store Request Summary')
-              const tables = informationCell.children.filter((child) =>
+              assert.equal(repeatedHead.children.length, 1)
+              const columnHeaders = repeatedHead.children[0] as typeof elements[number]
+              assert.deepEqual(columnHeaders.children.map(cell => (cell as typeof elements[number]).textContent),
+                ['No', 'Product Code', 'Ingredient Name', 'Vendor', 'SR QTY', 'SR UOM', 'Prod QTY', 'Prod UOM'])
+              assert.equal(information.className, 'summary-information')
+              assert.equal((information.children[0] as typeof elements[number]).textContent, 'Store Request Summary')
+              const tables = information.children.filter((child) =>
                 elements.includes(child as typeof elements[number]) &&
                 (child as typeof elements[number]).className === 'approval-table')
               assert.equal(tables.length, 1)
-              assert.equal(informationCell.children[2], tables[0])
-              assert.equal(informationCell.children.length, 3)
-              const metadataTable = informationCell.children[1] as typeof elements[number]
+              assert.equal(information.children[2], tables[0])
+              assert.equal(information.children.length, 3)
+              const metadataTable = information.children[1] as typeof elements[number]
               assert.equal(metadataTable.className, 'metadata-table')
               const metadataHead = metadataTable.children[0] as typeof elements[number]
               const metadataHeaders = metadataHead.children[0] as typeof elements[number]
@@ -175,7 +179,7 @@ test('PDF repeats SR information in the table header and restores the page title
       Object.defineProperty(globalThis, 'document', { configurable: true, value: page })
       const print = () => printIngredientSummary({
         name: 'Ingredient Summary', rows: [
-          ['Product Type', 'Product Code', 'Ingredient Name', 'Vendor', 'SR QTY', 'SR UOM', 'Prod QTY', 'Prod UOM'],
+          [firstColumn, 'Product Code', 'Ingredient Name', 'Vendor', 'SR QTY', 'SR UOM', 'Prod QTY', 'Prod UOM'],
           ['Vegetable', 'IT001', 'Carrot', 'Vendor One', 1, 'KG', 1000, 'GR'],
         ],
       }, 'SR-23-11-2026.xlsx', [{ name: 'Store Requests', rows: [

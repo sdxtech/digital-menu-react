@@ -4,6 +4,7 @@ import { buildIngredientSummaryExportRows } from '../lib/ingredient-summary-expo
 import { productionQuantityExportCells } from '../lib/production-quantity-export'
 import LoadingTableBody from '../components/LoadingTableBody'
 import PageHeading from '../components/PageHeading'
+import TablePagination from '../components/TablePagination'
 import InventoryStockWarning from '../components/inventory/InventoryStockWarning'
 import { DateRangeFilter } from './UnitManagerMenuProductionRecordsPage'
 import { formatCreatedDate, formatProductionDate } from '../lib/date-format'
@@ -917,8 +918,7 @@ const StorekeeperPage = () => {
       </div>
 
       <div className="!mt-2 rounded-md border border-border bg-surface shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="grid grid-cols-1 items-start gap-3 border-b border-border px-5 py-4 sm:grid-cols-2 md:grid-cols-6 [&>div]:!w-full [&>div]:min-w-0 [&>div>button]:w-full [&>div>button]:justify-between">
             <DateRangeFilter
               id="storekeeper-store-request-production"
               label="Production Date"
@@ -968,23 +968,19 @@ const StorekeeperPage = () => {
             >
               Reset filters
             </button>
-          </div>
           <button
             type="button"
             onClick={openBulkExportModal}
             disabled={loading}
-            className="rounded-md border border-success bg-white px-4 py-2 text-xs font-semibold text-success shadow-sm hover:bg-success/10 disabled:cursor-not-allowed disabled:opacity-60"
+            className="h-10 rounded-md border border-success bg-white px-4 py-2 text-xs font-semibold text-success shadow-sm hover:bg-success/10 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <span className="flex items-center gap-2">
+            <span className="flex items-center justify-center gap-2">
               <i className="bi bi-download text-sm" aria-hidden="true" />
               <span>Bulk Export</span>
             </span>
           </button>
         </div>
         <div className="space-y-2 px-5">
-          <p className="text-sm text-muted">
-                    This data is auto-added after Unit Manager approval.
-                  </p>
           {loadError ? (
                     <p className="text-xs font-medium text-red-600">{loadError}</p>
                   ) : null}
@@ -992,34 +988,15 @@ const StorekeeperPage = () => {
                     <p className="text-xs font-medium text-primary">{actionMessage}</p>
                   ) : null}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-md border-b border-border bg-white px-5 py-4 text-xs">
-          <span className="text-muted">
-            {loading ? 'Loading production batches...' : `Showing ${groups.length} of ${total} production batches`}
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPage((prev) => Math.max(1, prev - 1))}
-              disabled={page === 1 || loading}
-              className="rounded-md border border-border bg-background px-3 py-2 text-xs font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              Prev
-            </button>
-            <span className="text-xs font-semibold text-foreground">
-              {loading ? `Page ${page}` : `Page ${page} / ${totalPages}`}
-            </span>
-            <button
-              type="button"
-              onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))}
-              disabled={page >= totalPages || loading}
-              className="rounded-md border border-border bg-background px-3 py-2 text-xs font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-
-        <div className="max-w-full overflow-x-auto">
+        <div className="px-6 pb-6 pt-2">
+          <TablePagination
+            page={page}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            loading={loading}
+            summary={loading ? 'Loading production batches...' : `Showing ${groups.length} of ${total} production batches`}
+          />
+          <div className="mt-4 max-w-full overflow-x-auto rounded-md border border-border">
           <table className="dm-table min-w-full text-sm">
             <thead className="bg-background">
               <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
@@ -1313,6 +1290,7 @@ const StorekeeperPage = () => {
               )}
             </LoadingTableBody>
           </table>
+          </div>
         </div>
       </div>
 

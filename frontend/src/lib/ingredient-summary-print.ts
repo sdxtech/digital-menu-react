@@ -119,7 +119,17 @@ export const printIngredientSummary = (sheet: SpreadsheetSheet, filename: string
   doc.title = printTitle
   const style = doc.createElement('style')
   style.textContent = `
-    @page{size:A4 portrait;margin:10mm}
+    @page{
+      size:A4 portrait;
+      margin:10mm;
+      @top-right{
+        content:"Page " counter(page) "/" counter(pages);
+        font:9px Arial,sans-serif;
+        color:#111;
+        text-align:right;
+        vertical-align:middle;
+      }
+    }
     body{margin:0;font:10px Arial,sans-serif;color:#111}
     h1{font-size:17px;text-align:center}
     table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8pt;line-height:1.15}
@@ -137,7 +147,7 @@ export const printIngredientSummary = (sheet: SpreadsheetSheet, filename: string
     th:nth-child(7),th:nth-child(8){width:6.35%}
     td:nth-child(5),td:nth-child(7){text-align:right}
     td:first-child{text-align:center}
-    .summary-information{padding:0;border:0;text-align:left}
+    .summary-information{break-inside:avoid}
     .metadata-table,.approval-table{margin:0 0 16px;font-size:9px;table-layout:fixed;break-inside:avoid}
     .metadata-table{margin-bottom:0}
     .metadata-table + .approval-table thead th{border-top:0}
@@ -193,13 +203,12 @@ export const printIngredientSummary = (sheet: SpreadsheetSheet, filename: string
   const table = doc.createElement('table')
   const head = doc.createElement('thead')
   const body = doc.createElement('tbody')
-  const productTypeIndex = sheet.rows[0].findIndex((cell) => cellText(cell).trim().toLowerCase() === 'product type')
-  const informationRow = doc.createElement('tr')
-  const informationCell = doc.createElement('td')
-  informationCell.className = 'summary-information'
-  informationCell.colSpan = sheet.rows[0].length + 1 - (productTypeIndex >= 0 ? 1 : 0)
-  if (informationCell.colSpan === 8 && !sheet.rows[0].includes('Ingredient Cost')) {
-    // A spanning first header row needs explicit columns to preserve the print widths.
+  const hiddenColumnIndexes = sheet.rows[0].flatMap((cell, index) =>
+    ['product type', 'client name'].includes(cellText(cell).trim().toLowerCase()) ? [index] : [])
+  const information = doc.createElement('div')
+  information.className = 'summary-information'
+  const columnCount = sheet.rows[0].length + 1 - hiddenColumnIndexes.length
+  if (columnCount === 8 && !sheet.rows[0].includes('Ingredient Cost')) {
     const columns = doc.createElement('colgroup')
     for (const width of [3, 10, 39, 21.6, 6.35, 7.35, 6.35, 6.35]) {
       const column = doc.createElement('col')
@@ -208,9 +217,7 @@ export const printIngredientSummary = (sheet: SpreadsheetSheet, filename: string
     }
     table.append(columns)
   }
-  informationCell.append(heading, metadataTable)
-  informationRow.append(informationCell)
-  head.append(informationRow)
+  information.append(heading, metadataTable)
   const productionQuantityIndex = sheet.rows[0].findIndex((cell) => cellText(cell).trim().toLowerCase() === 'prod qty')
   const productCodeIndex = sheet.rows[0].findIndex((cell) =>
     ['product code', 'it code'].includes(cellText(cell).trim().toLowerCase()))
@@ -227,7 +234,7 @@ export const printIngredientSummary = (sheet: SpreadsheetSheet, filename: string
     numberCell.textContent = index === 0 ? 'No' : String(index)
     tr.append(numberCell)
     row.forEach((cell, columnIndex) => {
-      if (columnIndex === productTypeIndex) return
+      if (hiddenColumnIndexes.includes(columnIndex)) return
       const td = doc.createElement(index === 0 ? 'th' : 'td')
       const value = typeof cell === 'object' && cell !== null && 'value' in cell ? cell.value : cell
       td.textContent = index > 0 && columnIndex === productionQuantityIndex && typeof value === 'number' && Number.isFinite(value)
@@ -257,9 +264,9 @@ export const printIngredientSummary = (sheet: SpreadsheetSheet, filename: string
       ;(index === 0 ? approvalHead : approvalBody).append(tr)
     })
     approvals.append(approvalHead, approvalBody)
-    informationCell.append(approvals)
+    information.append(approvals)
   }
-  doc.body.append(table)
+  doc.body.append(information, table)
   const originalTitle = document.title
   view.addEventListener('afterprint', () => {
     if (document.title === printTitle) document.title = originalTitle
