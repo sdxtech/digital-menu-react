@@ -291,13 +291,14 @@ const UnitManagerRecipeDataPage = ({
         </div>
 
         <div className="rounded-md border border-border bg-surface shadow-sm">
-          <div className={isUnitManager
+          <div className={isUnitManager || isCorporateChef
             ? 'grid grid-cols-1 items-start gap-3 border-b border-border px-5 py-4 sm:grid-cols-2 md:grid-cols-6'
             : 'flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4'}>
-            <div className={isUnitManager ? 'contents' : 'min-w-0 flex-1'}>
+            <div className={isUnitManager || isCorporateChef ? 'contents' : 'min-w-0 flex-1'}>
               <RecipeFilters
-                layout={isUnitManager ? 'contents' : 'flex'}
-                showSearchButton={!isUnitManager}
+                layout={isUnitManager || isCorporateChef ? 'contents' : 'flex'}
+                showSearchButton={!isUnitManager && !isCorporateChef}
+                monochrome={isCorporateChef}
                 sites={recipeSites}
                 selectedSite={siteFilter}
                 onSiteChange={enableSiteSelection ? undefined : (site) => {
@@ -321,10 +322,10 @@ const UnitManagerRecipeDataPage = ({
                 onCategoriesChange={setCategoryFilters}
               />
             </div>
-            <div className={isUnitManager
+            <div className={isUnitManager || isCorporateChef
               ? 'order-5 w-full sm:col-span-2 [&_button]:!h-10 [&_button]:w-full [&>div>div]:grid [&>div>div]:w-full [&>div>div]:grid-cols-2 [&>div>div]:gap-3 [&>div>div>span]:order-2'
               : 'flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end'}>
-              {showExport ? <RecipeExportToolbar exportState={recipeExport} variant={isUnitManager ? 'success' : 'primary'} /> : null}
+              {showExport ? <RecipeExportToolbar exportState={recipeExport} variant={isUnitManager || isCorporateChef ? 'success' : 'primary'} /> : null}
               {enableSiteSelection ? (
                 <div className="w-full text-sm sm:w-[calc(11ch+3rem)]">
                   <label

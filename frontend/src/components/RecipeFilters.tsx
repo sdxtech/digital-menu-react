@@ -7,6 +7,7 @@ type ApprovalStatus = '' | 'pending' | 'approved' | 'rejected'
 type RecipeFiltersProps = {
   layout?: 'flex' | 'contents'
   showSearchButton?: boolean
+  monochrome?: boolean
   searchTerm: string
   onSearchChange: (value: string) => void
   onSearch: () => void
@@ -23,12 +24,13 @@ type RecipeFiltersProps = {
   siteError?: string
 }
 
-const fieldClassName =
+const defaultFieldClassName =
   'h-10 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm text-primary shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20'
 
 const RecipeFilters = ({
   layout = 'flex',
   showSearchButton = true,
+  monochrome = false,
   searchTerm,
   onSearchChange,
   onSearch,
@@ -44,6 +46,7 @@ const RecipeFilters = ({
   onSiteChange,
   siteError,
 }: RecipeFiltersProps) => {
+  const fieldClassName = `${defaultFieldClassName}${monochrome ? ' !border-black !text-black placeholder:text-black focus:!border-black focus:!ring-black/20' : ''}`
   const [openField, setOpenField] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const id = useId()
