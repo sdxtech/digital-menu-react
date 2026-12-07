@@ -1,6 +1,6 @@
 import LoadingTableBody from '../components/LoadingTableBody'
 import PageHeading from '../components/PageHeading'
-import { Fragment, useCallback, useEffect, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
 import TablePagination from '../components/TablePagination'
 import ActionButton from '../components/ActionButton'
 import { apiFetch } from '../lib/api'
@@ -710,6 +710,110 @@ const SuperadminSitesPage = () => {
           </div>
         ) : null}
 
+        {editingId ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div
+              className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-md border border-border bg-surface p-6 shadow-xl"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="edit-site-title"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 id="edit-site-title" className="font-semibold text-foreground">Edit Site</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={cancelEdit}
+                  aria-label="Close edit site"
+                  className="rounded-md border border-border bg-background px-3 py-2 text-xs font-semibold text-primary"
+                >
+                  &times;
+                </button>
+              </div>
+
+              <div className="mt-5 space-y-4">
+                <div>
+                  <label className="text-sm font-medium text-foreground">
+                    Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.name}
+                    onChange={(event) =>
+                      updateEditForm('name', event.target.value)
+                    }
+                    className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-foreground">
+                    Code
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.code}
+                    onChange={(event) =>
+                      updateEditForm('code', event.target.value)
+                    }
+                    placeholder="e.g. SITE-001"
+                    className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-foreground">
+                    Description
+                  </label>
+                  <textarea
+                    value={editForm.description}
+                    onChange={(event) =>
+                      updateEditForm('description', event.target.value)
+                    }
+                    rows={3}
+                    className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+                  />
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={editForm.isActive}
+                    onChange={(event) =>
+                      updateEditForm('isActive', event.target.checked)
+                    }
+                    className="h-4 w-4 rounded border-border text-primary focus:ring-accent-blue"
+                  />
+                  Active
+                </label>
+                {editError ? (
+                  <p className="text-xs font-medium text-red-600">
+                    {editError}
+                  </p>
+                ) : null}
+                <SiteMaterialSettings form={editForm} onChange={setEditForm} options={referenceOptions} />
+                <FinanceApprovalSettings form={editForm} onChange={setEditForm} options={financeControllerOptions} />
+                {financeControllerError ? <p role="alert" className="text-xs text-danger">{financeControllerError}</p> : null}
+                {referenceError ? <p className="text-xs text-red-600">{referenceError}</p> : null}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={saveEdit}
+                    className="flex-1 rounded-md bg-primary px-4 py-3 text-sm font-semibold text-white"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cancelEdit}
+                    className="rounded-md border border-border bg-background px-4 py-3 text-sm font-semibold text-primary"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {importOpen ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
             <div
@@ -891,54 +995,18 @@ const SuperadminSitesPage = () => {
                   </tr>
                 ) : (
                   sites.map((site, index) => (
-                    <Fragment key={site.id}>
-                    <tr className="border-t border-border">
+                    <tr key={site.id} className="border-t border-border">
                       <td className="px-5 py-4 text-sm text-muted">
                         {(meta.page - 1) * meta.limit + index + 1}
                       </td>
                       <td className="px-5 py-4">
-                        {editingId === site.id ? (
-                          <input
-                            type="text"
-                            value={editForm.name}
-                            onChange={(event) =>
-                              updateEditForm('name', event.target.value)
-                            }
-                            className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                          />
-                        ) : (
-                          site.name
-                        )}
+                        {site.name}
                       </td>
                       <td className="px-5 py-4">
-                        {editingId === site.id ? (
-                          <input
-                            type="text"
-                            value={editForm.code}
-                            onChange={(event) =>
-                              updateEditForm('code', event.target.value)
-                            }
-                            className="w-36 rounded-xl border border-border bg-white px-3 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                          />
-                        ) : (
-                          site.code
-                        )}
+                        {site.code}
                       </td>
                       <td className="px-5 py-4">
-                        {editingId === site.id ? (
-                          <input
-                            type="text"
-                            value={editForm.description}
-                            onChange={(event) =>
-                              updateEditForm('description', event.target.value)
-                            }
-                            className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                          />
-                        ) : site.description ? (
-                          site.description
-                        ) : (
-                          '-'
-                        )}
+                        {site.description || '-'}
                       </td>
                       <td className="px-5 py-4">
                         {site.siteFunction === 'corporate' ? 'Corporate' : 'Operational'}
@@ -948,41 +1016,9 @@ const SuperadminSitesPage = () => {
                       </td>
                       <td className="px-5 py-4">{site.financeApprovalEnabled ? `Active (${site.financeControllerIds.length} controllers)` : 'Disabled'}</td>
                       <td className="px-5 py-4">
-                        {editingId === site.id ? (
-                          <select
-                            value={editForm.isActive ? 'active' : 'disabled'}
-                            onChange={(event) =>
-                              updateEditForm(
-                                'isActive',
-                                event.target.value === 'active',
-                              )
-                            }
-                            className="rounded-xl border border-border bg-white px-3 py-2 text-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                          >
-                            <option value="active">Active</option>
-                            <option value="disabled">Disabled</option>
-                          </select>
-                        ) : site.isActive ? (
-                          'Active'
-                        ) : (
-                          'Disabled'
-                        )}
+                        {site.isActive ? 'Active' : 'Disabled'}
                       </td>
                       <td className="px-5 py-4">
-                        {editingId === site.id ? (
-                          <div className="flex flex-wrap gap-2">
-                            <ActionButton
-                              action="save"
-                              onClick={saveEdit}
-                              size="sm"
-                            />
-                            <ActionButton
-                              action="cancel"
-                              onClick={cancelEdit}
-                              size="sm"
-                            />
-                          </div>
-                        ) : (
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
@@ -1010,26 +1046,15 @@ const SuperadminSitesPage = () => {
                               <i className="bi bi-trash text-base" aria-hidden="true" />
                             </button>
                           </div>
-                        )}
                       </td>
                     </tr>
-                    {editingId === site.id ? (
-                      <tr className="border-t border-border bg-background"><td colSpan={9} className="px-5 py-4">
-                        <div className="max-w-xl"><SiteMaterialSettings form={editForm} onChange={setEditForm} options={referenceOptions} />
-                        <FinanceApprovalSettings form={editForm} onChange={setEditForm} options={financeControllerOptions} />
-                        {financeControllerError ? <p role="alert" className="text-xs text-danger">{financeControllerError}</p> : null}
-                          {referenceError ? <p className="mt-2 text-xs text-red-600">{referenceError}</p> : null}
-                        </div>
-                      </td></tr>
-                    ) : null}
-                    </Fragment>
                   ))
                 )}
               </LoadingTableBody>
             </table>
           </div>
 
-          {editError ? (
+          {editError && !editingId ? (
             <p className="px-5 pb-2 text-xs font-medium text-red-600">
               {editError}
             </p>
