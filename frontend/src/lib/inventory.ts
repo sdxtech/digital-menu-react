@@ -24,6 +24,9 @@ export type InventoryMovement = Omit<InventoryEntry, 'lines'> & InventoryLine & 
   poNumber?: string
   productionCode?: string
 }
+export type InventoryPurchaseOrder = Pick<InventoryEntry,
+  '_id' | 'reference' | 'occurredAt' | 'createdAt' | 'actor' | 'reversedAt' | 'note' | 'lines'
+> & { source: 'import' | 'manual' | 'edit' }
 
 export const inventoryTransactionType = ({ kind, quantity }: Pick<InventoryMovement, 'kind' | 'quantity'>) =>
   kind === 'opening' ? 'OPENING BALANCE' : quantity < 0 ? 'STOCK OUT' : 'STOCK IN'

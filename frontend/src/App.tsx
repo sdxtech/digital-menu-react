@@ -276,6 +276,7 @@ function App() {
             <Route path="inventory/dashboard" element={<StorekeeperInventoryPage dashboard />} />
             <Route path="inventory/receive-goods" element={<InventoryReceiveGoodsPage />} />
             <Route path="inventory/import-po" element={<InventoryImportPoPage />} />
+            <Route path="inventory/po-history" element={<StorekeeperInventoryPage poHistory />} />
           </Route>
         </Route>
 
@@ -324,6 +325,7 @@ function App() {
             <Route path="inventory/dashboard" element={<StorekeeperInventoryPage dashboard />} />
             <Route path="inventory/receive-goods" element={<InventoryReceiveGoodsPage />} />
             <Route path="inventory/import-po" element={<InventoryImportPoPage />} />
+            <Route path="inventory/po-history" element={<StorekeeperInventoryPage poHistory />} />
             <Route path="audit-logs" element={<SuperadminAuditLogPage />} />
             <Route
               path="store-request-export"

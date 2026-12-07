@@ -52,6 +52,8 @@ const InventoryImportPoPage = () => {
         { label: 'Inventory Management', to: `${inventoryPath}?site=${encodeURIComponent(site)}` },
         { label: 'List of Inventory', to: stockUrl },
       ]}>Import PO</PageHeading>
+      {site && <Link to={`${inventoryPath}/po-history?site=${encodeURIComponent(site)}`}
+        className="inline-block text-sm font-semibold text-primary underline">View PO History</Link>}
       {!site || error ? (
         <div className="space-y-2">
           <p role="alert" className="text-sm text-red-600">{error || 'Select a site in List of Inventory before importing PO.'}</p>

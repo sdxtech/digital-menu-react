@@ -32,7 +32,8 @@ export default function PurchaseOrderImport({ site, accessToken, onSaved, onCanc
   const inFlight = useRef(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const rows = preview?.groups.flatMap((group) => group.alreadyImported ? [] : group.rows) ?? []
-  const canConfirm = rows.every(({ row }) => /^\d+(\.\d{1,6})?$/.test(quantities[row]) &&
+  const hasDuplicates = preview?.groups.some((group) => group.alreadyImported) ?? false
+  const canConfirm = !hasDuplicates && rows.every(({ row }) => /^\d+(\.\d{1,6})?$/.test(quantities[row]) &&
     Number(quantities[row]) <= 1e12) && rows.some(({ row }) => Number(quantities[row]) > 0) &&
     (preview?.groups.every((group) => group.alreadyImported || Boolean(receivedDates[group.reference])) ?? false)
 
@@ -56,7 +57,9 @@ export default function PurchaseOrderImport({ site, accessToken, onSaved, onCanc
           group.rows.map(({ row, quantity }) => [row, quantity === null ? '' : String(quantity)]))))
         setPreview(result)
       } else {
-        body.append('receivedDates', JSON.stringify(receivedDates))
+        body.append('receivedDates', JSON.stringify(Object.fromEntries(
+          (preview?.groups ?? []).map((group) => [group.reference, receivedDates[group.reference]]),
+        )))
         body.append('quantities', JSON.stringify(Object.fromEntries(
           rows.map(({ row }) => [row, Number(quantities[row])]),
         )))
@@ -115,6 +118,15 @@ export default function PurchaseOrderImport({ site, accessToken, onSaved, onCanc
                   <span aria-hidden="true">:</span>
                   <span className="font-semibold [overflow-wrap:anywhere]">
                     {group.reference}{group.alreadyImported && ' · Already imported'}
+                    {group.alreadyImported && (
+                      <button type="button" className="ml-3 text-red-600 underline"
+                        aria-label={`Hapus PO ${group.reference} dari preview`}
+                        onClick={() => setPreview((current) => current ? {
+                          ...current, groups: current.groups.filter((item) => item.reference !== group.reference),
+                        } : null)}>
+                        Hapus dari preview
+                      </button>
+                    )}
                   </span>
                   {!group.alreadyImported && (
                     <>
@@ -172,6 +184,7 @@ export default function PurchaseOrderImport({ site, accessToken, onSaved, onCanc
             ))}
           </>
         )}
+        {hasDuplicates && <p role="alert" className="text-sm text-red-600">Hapus semua PO bertanda Already Imported dari preview sebelum konfirmasi.</p>}
         <div className="flex items-center justify-end gap-3">
           {rows.length > 0 && (
             <button type="button" onClick={() => void submit('confirm')} disabled={!canConfirm || busy}

@@ -549,6 +549,37 @@ export class InventoryService {
     return `receipt-po:${inventoryCode(reference)}`;
   }
 
+  private purchaseOrderFilter(site: string, reference: string) {
+    const normalized = inventoryCode(reference);
+    const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return {
+      site,
+      kind: 'receipt',
+      $or: [
+        { sourceKey: this.purchaseOrderKey(reference) },
+        { reference: new RegExp(`^\\s*${escaped}\\s*$`, 'i') },
+      ],
+    };
+  }
+
+  async checkPurchaseOrder(
+    site: string,
+    reference: string,
+    receiptId?: string,
+  ) {
+    if (!reference.trim()) return { alreadyImported: false };
+    if (receiptId) {
+      const original = await this.receipt(site, receiptId);
+      if (inventoryCode(original.reference ?? '') === inventoryCode(reference))
+        return { alreadyImported: false };
+    }
+    return {
+      alreadyImported: Boolean(
+        await this.entries.exists(this.purchaseOrderFilter(site, reference)),
+      ),
+    };
+  }
+
   async previewPurchaseOrders(site: string, buffer: Buffer) {
     const { groups, skipped } = await readPurchaseOrders(buffer);
     if (!(await this.status(site)).active)
@@ -556,13 +587,19 @@ export class InventoryService {
     const existing = await this.entries
       .find({
         site,
-        sourceKey: {
-          $in: groups.map((group) => this.purchaseOrderKey(group.reference)),
-        },
+        kind: 'receipt',
+        $or: groups.map((group) =>
+          this.purchaseOrderFilter(site, group.reference),
+        ),
       })
-      .select('sourceKey')
+      .select('sourceKey reference')
       .lean();
-    const imported = new Set(existing.map((entry) => entry.sourceKey));
+    const imported = new Set(
+      existing.flatMap((entry) => [
+        entry.sourceKey,
+        ...(entry.reference ? [this.purchaseOrderKey(entry.reference)] : []),
+      ]),
+    );
     const materials = await this.materials.findLookupsByNormalizedCodes(
       groups.flatMap((group) => group.rows.map((row) => row.productCode)),
     );
@@ -667,9 +704,13 @@ export class InventoryService {
       const entries: InventoryEntry[] = [];
       for (const receipt of receipts) {
         const sourceKey = this.purchaseOrderKey(receipt.reference);
-        if (await this.entries.exists({ site, sourceKey }).session(session))
+        if (
+          await this.entries
+            .exists(this.purchaseOrderFilter(site, receipt.reference))
+            .session(session)
+        )
           throw new ConflictException(
-            `PO ${receipt.reference} has already been imported.`,
+            `PO ${receipt.reference} has already been imported. Refresh the preview and remove this PO.`,
           );
         let lines: InventoryLine[];
         try {
@@ -750,6 +791,19 @@ export class InventoryService {
       if (original?.reversedAt)
         throw new ConflictException(
           'This receipt has already been cancelled or edited. Refresh the movement list.',
+        );
+      const reference = input.reference?.trim();
+      if (
+        reference &&
+        (!original ||
+          inventoryCode(original.reference ?? '') !==
+            inventoryCode(reference)) &&
+        (await this.entries
+          .exists(this.purchaseOrderFilter(site, reference))
+          .session(session))
+      )
+        throw new ConflictException(
+          `PO ${reference}: No PO ini sudah pernah masuk.`,
         );
       const lines = await this.normalizeLines(site, input.lines, true, session);
       if (original) {
@@ -1260,9 +1314,11 @@ export class InventoryService {
     query: InventoryQueryDto,
     receiptsOnly = false,
     exactItem?: Record<string, string>,
+    purchaseOrdersOnly = false,
   ) {
     const filter: Record<string, unknown> = site === undefined ? {} : { site };
     if (receiptsOnly) filter.kind = 'receipt';
+    if (purchaseOrdersOnly) filter.reference = /\S/;
     if (query.from && query.to && query.from > query.to)
       throw new BadRequestException('Start date must not be after end date.');
     if (query.from || query.to)
@@ -1280,6 +1336,7 @@ export class InventoryService {
         'i',
       );
       filter.$or = [{ 'lines.productCode': regex }, { 'lines.name': regex }];
+      if (purchaseOrdersOnly) filter.$or = [{ reference: regex }];
     }
     if (!receiptsOnly && query.view === 'lines') {
       type MovementEntry = Omit<InventoryEntry, 'lines'> & {
@@ -1399,10 +1456,43 @@ export class InventoryService {
         .sort({ occurredAt: -1, _id: -1 })
         .skip((query.page - 1) * query.limit)
         .limit(query.limit)
+        .select(
+          purchaseOrdersOnly
+            ? 'reference occurredAt createdAt actor reversedAt lines note sourceKey'
+            : '',
+        )
         .lean(),
       this.entries.countDocuments(filter),
     ]);
     return { items, total, page: query.page, limit: query.limit };
+  }
+
+  async purchaseOrderHistory(site: string, query: InventoryQueryDto) {
+    const result = await this.history(site, query, true, undefined, true);
+    return {
+      ...result,
+      items: result.items.map((entry) => {
+        const receipt = entry as InventoryEntry & {
+          _id: Types.ObjectId;
+          createdAt: Date;
+        };
+        return {
+          _id: String(receipt._id),
+          reference: receipt.reference,
+          occurredAt: receipt.occurredAt,
+          createdAt: receipt.createdAt,
+          actor: receipt.actor.replace(/\s*\([^)]*\)\s*$/, ''),
+          reversedAt: receipt.reversedAt,
+          note: receipt.note,
+          lines: receipt.lines,
+          source: receipt.sourceKey.startsWith('receipt-po:')
+            ? 'import'
+            : receipt.sourceKey.startsWith('receipt-edit:')
+              ? 'edit'
+              : 'manual',
+        };
+      }),
+    };
   }
 
   async assertLegacyStatusAllowed(site?: string) {
