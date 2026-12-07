@@ -379,9 +379,12 @@ const ChefMenuBank = () => {
         </div>
 
         <div className="rounded-md border border-border bg-surface shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-            <div className="min-w-0 flex-1">
+          <div className="grid grid-cols-1 items-start gap-3 border-b border-border px-5 py-4 sm:grid-cols-2 md:grid-cols-6">
+            <div className="contents">
               <RecipeFilters
+                layout="contents"
+                showSearchButton={false}
+                monochrome
                 sites={recipeSites}
                 selectedSite={siteFilter}
                 onSiteChange={(site) => {
@@ -405,7 +408,9 @@ const ChefMenuBank = () => {
                 onCategoriesChange={setCategoryFilters}
               />
             </div>
-            <RecipeExportToolbar exportState={recipeExport} variant="primary" />
+            <div className="order-5 w-full sm:col-span-2 [&_button]:!h-10 [&_button]:w-full [&>div>div]:grid [&>div>div]:w-full [&>div>div]:grid-cols-2 [&>div>div]:gap-3 [&>div>div>span]:order-2">
+              <RecipeExportToolbar exportState={recipeExport} variant="success" />
+            </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-md border-b border-border bg-white px-5 py-4 text-xs">
             <span className="text-muted">
