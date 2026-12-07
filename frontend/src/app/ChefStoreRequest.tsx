@@ -460,6 +460,13 @@ const toInputDate = (date: Date) => {
   return `${year}-${month}-${day}`
 }
 
+const getBatchStatusColor = (status: string) => {
+  if (status.startsWith('Waiting for ')) return 'bg-yellow-100 text-yellow-800'
+  if (status === 'Cancelled' || status.startsWith('Returned to ')) return 'bg-red-100 text-red-800'
+  if (status === 'Completed') return 'bg-green-100 text-green-800'
+  return 'bg-primary-soft text-primary'
+}
+
 const ChefStoreRequest = ({
   requireSiteSelection = false,
   siteOptions = [],
@@ -2143,7 +2150,7 @@ const ChefStoreRequest = ({
                       </td>
                       <td className="px-5 py-4 font-bold text-black">{items[0]?.clientName ?? '-'}</td>
                       <td className="px-5 py-4">
-                        <span className="inline-block rounded-md bg-primary-soft px-2 py-1 text-xs font-semibold text-primary">
+                        <span className={`inline-block rounded-md px-2 py-1 text-xs font-semibold ${getBatchStatusColor(batchStatus)}`}>
                           {batchStatus}
                         </span>
                       </td>
