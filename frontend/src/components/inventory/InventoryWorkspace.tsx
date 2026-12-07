@@ -40,6 +40,7 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
   const location = useLocation()
   const locationState = location.state as { inventoryMessage?: string } | null
   const tab: Tab = searchParams.get('view') === 'movements' ? 'movements' : 'stock'
+  const filterFieldClass = 'mt-2 w-full min-w-0 rounded-xl border border-black bg-white px-3 py-2 text-xs text-black shadow-sm outline-none [color-scheme:light] focus:border-black focus:ring-4 focus:ring-accent-blue/20'
   const [status, setStatus] = useState<InventoryStatus | null>(null)
   const [balances, setBalances] = useState<InventoryStockLine[]>([])
   const [entries, setEntries] = useState<InventoryMovement[]>([])
@@ -337,12 +338,12 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
       onPageChange={setPage}
       loading={loading}
       summary={`Showing ${tab === 'stock' ? balances.length : entries.length} of ${total} ${tab === 'stock' ? 'items' : 'movements'}`}
-      className={`${tab === 'stock' ? 'border-b' : 'border-t'} border-border bg-white px-5 py-4`}
+      className="rounded-t-md border-b border-border bg-white px-4 py-3"
     />
   )
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 rounded-md border border-border bg-surface p-6 shadow-sm">
       {message ? (
         <p
           role="status"
@@ -367,17 +368,16 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
         </div>
       ) : null}
       <div className="flex flex-wrap items-end gap-3">
-        {siteSelector ? <div className="w-full sm:w-64 sm:shrink-0">{siteSelector}</div> : null}
-        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+        <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6 [&>button]:h-10 [&>button]:w-full [&>button]:min-w-0 [&>button]:justify-center [&>button]:text-xs">
           {isSuperadmin && (
             <button type="button"
               onClick={() => { setResetError(''); setResetConfirmation('') }}
               disabled={!site || resetConfirmation !== null || saving || exporting}
-              className="rounded-md border border-red-600 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50">
+              className="rounded-md border border-red-600 bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:border-red-700 hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50">
               Reset Inventory
             </button>
           )}
-          {tab === 'stock' ? (
+          {tab === 'stock' && (
             <button type="button" onClick={() => setOpening((value) => !value)}
               disabled={!site || !status || (status.active && !isSuperadmin) || loading}
               aria-expanded={opening}
@@ -385,15 +385,6 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
               className={`${inputClass} font-semibold disabled:cursor-not-allowed disabled:opacity-50`}>
               Opening Balance
             </button>
-          ) : (
-            <button
-            type="button"
-            onClick={() => setRevision((value) => value + 1)}
-            disabled={!site || loading}
-            className={`${inputClass} disabled:opacity-50`}
-          >
-            Refresh
-          </button>
           )}
           <button
             type="button"
@@ -418,18 +409,19 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
           {tab === 'stock' ? (
             <button type="button" onClick={() => void exportStock()}
               disabled={!site || !status?.active || loading || exporting || !stockDates.length}
-              className={`${inputClass} min-w-24 font-semibold disabled:cursor-not-allowed disabled:opacity-50`}>
+              className="min-w-24 rounded-md border border-green-600 bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:border-green-700 hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50">
               {exporting ? 'Exporting...' : 'Export'}
             </button>
           ) : (
             <button type="button" onClick={() => void exportMovements()}
               disabled={!site || !status?.active || loading || exporting || !total || Boolean(from && to && from > to)}
-              className={`${inputClass} min-w-24 font-semibold disabled:cursor-not-allowed disabled:opacity-50`}>
+              className="min-w-24 rounded-md border border-green-600 bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:border-green-700 hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50">
               {exporting ? 'Exporting...' : 'Export'}
             </button>
           )}
         </div>
       </div>
+      <hr className="-mx-6 border-t border-gray-300" />
       {site && status && ((!status.active && (tab !== 'stock' || opening)) || (status.active && isSuperadmin && opening && tab === 'stock')) ? (
         <>
           {!status.active && <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -475,11 +467,10 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
           </div>
         </form>
       )}
-      <section
-        className="rounded-md border border-border bg-surface"
-      >
-        <div className="flex flex-wrap items-end gap-3 border-b border-border p-4">
-          <label className={tab === 'stock' ? 'w-full space-y-1 text-xs sm:w-72' : 'flex-1 space-y-1 text-xs'}>
+      <section>
+        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-6 [&>*]:min-w-0">
+          {siteSelector ? <div>{siteSelector}</div> : null}
+          <label className="text-xs font-medium text-black">
             <span className="block">Search item</span>
             <input
               value={search}
@@ -489,27 +480,27 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
                 setPage(1)
               }}
               placeholder="Item code or name"
-              className={`${inputClass} w-full min-w-44`}
+              className={filterFieldClass}
             />
           </label>
           {tab === 'stock' ? (
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="space-y-1 text-xs">
-                <span className="block">From (WIB)</span>
+            <>
+              <label className="text-xs font-medium text-black">
+                <span className="block">From</span>
                 <input type="date" value={stockFrom} max={stockTo}
                   onChange={(event) => { setStockFrom(event.target.value); setPage(1) }}
-                  className={inputClass} />
+                  className={filterFieldClass} />
               </label>
-              <label className="space-y-1 text-xs">
-                <span className="block">To (WIB)</span>
+              <label className="text-xs font-medium text-black">
+                <span className="block">To</span>
                 <input type="date" value={stockTo} min={stockFrom}
                   onChange={(event) => { setStockTo(event.target.value); setPage(1) }}
-                  className={inputClass} />
+                  className={filterFieldClass} />
               </label>
-            </div>
+            </>
           ) : (
             <>
-              <label className="space-y-1 text-xs">
+              <label className="text-xs font-medium text-black">
                 <span className="block">From</span>
                 <input
                   type="date"
@@ -518,10 +509,10 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
                     setFrom(event.target.value)
                     setPage(1)
                   }}
-                  className={inputClass}
+                  className={filterFieldClass}
                 />
               </label>
-              <label className="space-y-1 text-xs">
+              <label className="text-xs font-medium text-black">
                 <span className="block">To</span>
                 <input
                   type="date"
@@ -530,29 +521,28 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
                     setTo(event.target.value)
                     setPage(1)
                   }}
-                  className={inputClass}
+                  className={filterFieldClass}
                 />
               </label>
             </>
           )}
         </div>
+        <hr className="-mx-6 mt-6 border-t border-gray-300" />
         {tab === 'stock' ? (
-          pagination
-        ) : null}
-        {tab === 'stock' ? (
-          <div className="min-h-[420px] max-w-full overflow-x-auto">
-            <table className="dm-table min-w-full border-collapse text-sm [&_th]:border [&_th]:border-slate-400 [&_td]:border [&_td]:border-slate-400 [&_tbody_td]:text-[16px] [&_tbody_td_*]:text-[16px]">
+          <div className="mt-6 max-w-full overflow-x-auto rounded-md border border-border">
+            {pagination}
+            <table className="dm-table min-w-full bg-white text-sm">
               <thead className="bg-background">
                 <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
                   {['No', 'Product Code', 'Name', 'Unit Of Measure'].map(
                     (label) => (
-                      <th key={label} className="px-5 py-4 font-semibold">
+                      <th key={label} className={label === 'No' ? 'w-12 px-2 py-3 text-center font-semibold' : 'px-4 py-3 font-semibold'}>
                         {label}
                       </th>
                     ),
                   )}
                   {stockDates.map((day) => (
-                    <th key={day} className="min-w-[78px] px-2 py-4 text-right font-semibold normal-case tracking-normal">
+                    <th key={day} className="min-w-[78px] px-4 py-3 text-right font-semibold normal-case tracking-normal">
                       <span className="block whitespace-nowrap">{new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}</span>
                       <span className="block">{day.slice(0, 4)}</span>
                     </th>
@@ -575,14 +565,14 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
                       key={`${item.productCode}-${item.unitOfMeasures}`}
                       className="border-t border-border"
                     >
-                      <td className="px-5 py-4 text-muted">{(page - 1) * 20 + index + 1}</td>
-                      <td className="px-5 py-4">{item.productCode}</td>
-                      <td className="px-5 py-4">{item.name}</td>
-                      <td className="px-5 py-4">{item.unitOfMeasures}</td>
+                      <td className="px-2 py-3 text-center">{(page - 1) * 20 + index + 1}</td>
+                      <td className="px-4 py-3">{item.productCode}</td>
+                      <td className="px-4 py-3">{item.name}</td>
+                      <td className="px-4 py-3">{item.unitOfMeasures}</td>
                       {stockDates.map((day) => {
                         const quantity = item.quantities[day] ?? 0
                         return (
-                          <td key={day} className={`px-2 py-4 text-right font-semibold tabular-nums ${quantity < 0 ? 'bg-red-50 text-red-800' : ''}`}>
+                          <td key={day} className={`px-4 py-3 text-right font-semibold tabular-nums ${quantity < 0 ? 'bg-red-50 text-red-800' : ''}`}>
                             {inventoryQuantityLabel(quantity)}
                           </td>
                         )
@@ -600,25 +590,26 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
             </table>
           </div>
         ) : (
-          <div className="min-h-[420px] max-w-full overflow-x-auto">
-            <table className="dm-table min-w-full border-collapse text-sm [&_th]:border [&_th]:border-slate-400 [&_td]:border [&_td]:border-slate-400 [&_thead_th]:text-[16px] [&_thead_th]:uppercase [&_thead_th_*]:text-[16px] [&_tbody_td]:text-[14px] [&_tbody_td_*]:text-[14px]">
-              <thead className="bg-[#203864] text-white">
-                <tr className="text-left">
+          <div className="mt-6 max-w-full overflow-x-auto rounded-md border border-border">
+            {pagination}
+            <table className="dm-table min-w-full bg-white text-sm">
+              <thead className="bg-background">
+                <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
                   {movementTableHeaders.map((label) => (
-                    <th key={label} className={`whitespace-nowrap px-3 py-3 font-semibold ${label === 'QTY' ? 'text-right' : ''}`}>{label}</th>
+                    <th key={label} className={`whitespace-nowrap px-4 py-3 font-semibold ${label === 'QTY' ? 'text-right' : label === 'No' ? 'w-12 text-center' : ''}`}>{label}</th>
                   ))}
                 </tr>
               </thead>
               <LoadingTableBody key={JSON.stringify([site, page, search, from, to])} loading={loading} columns={movementTableHeaders.length} rowCount={entries.length} pageSize={20}
                 label="Loading stock movements..." error={error} onRetry={() => setRevision((value) => value + 1)}>
                 {entries.length ? entries.map((entry, index) => (
-                  <tr key={`${entry._id}-${entry.lineIndex}`} className="align-top">
-                    <td className="px-3 py-2 text-right">{(page - 1) * 20 + index + 1}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{movementDate(entry)}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{entry.poNumber || '-'}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{entry.productionCode || '-'}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{entry.productCode}</td>
-                    <td className="min-w-80 px-3 py-2">
+                  <tr key={`${entry._id}-${entry.lineIndex}`} className="border-t border-border align-top">
+                    <td className="px-4 py-3 text-center">{(page - 1) * 20 + index + 1}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{movementDate(entry)}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{entry.poNumber || '-'}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{entry.productionCode || '-'}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{entry.productCode}</td>
+                    <td className="min-w-80 px-4 py-3">
                       {entry.supplier || entry.reference || entry.note || entry.reversedAt ? (
                         <details>
                           <summary className="cursor-pointer" title="View transaction details">{entry.name}</summary>
@@ -631,20 +622,20 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
                         </details>
                       ) : entry.name}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right">{inventoryQuantityLabel(Math.abs(entry.quantity))}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{entry.unitOfMeasures}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{inventoryTransactionType(entry)}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{movementUser(entry)}</td>
-                    <td className="whitespace-nowrap px-3 !py-0.5 align-middle">
+                    <td className="whitespace-nowrap px-4 py-3 text-right">{inventoryQuantityLabel(Math.abs(entry.quantity))}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{entry.unitOfMeasures}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{inventoryTransactionType(entry)}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{movementUser(entry)}</td>
+                    <td className="whitespace-nowrap px-4 py-3 align-middle">
                       {isSuperadmin && entry.kind === 'receipt' && !entry.reversedAt ? (
                         <div className="flex items-center gap-2">
                           <button type="button" onClick={() => setEditingId(entry._id)}
-                            className="inline-flex h-6 items-center rounded-md border border-primary px-2 font-semibold text-primary hover:bg-primary/10">Edit</button>
+                            className="inline-flex items-center rounded-md border border-primary bg-white px-3 py-2 text-xs font-semibold text-primary hover:bg-primary-soft">Edit</button>
                           <button type="button" onClick={() => {
                             setReversing(entry)
                             setReason('')
                             setReverseError('')
-                          }} className="inline-flex h-6 items-center rounded-md border border-red-600 bg-red-600 px-2 font-semibold text-white hover:border-red-700 hover:bg-red-700">
+                          }} className="inline-flex items-center rounded-md border border-red-600 bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:border-red-700 hover:bg-red-700">
                             Cancel
                           </button>
                         </div>
@@ -660,9 +651,6 @@ const InventoryWorkspace = ({ site, accessToken, isSuperadmin, siteSelector }: P
             </table>
           </div>
         )}
-        {tab !== 'stock' ? (
-          pagination
-        ) : null}
       </section>
       {loading && !status ? (
         <p role="status" className="text-sm text-muted">

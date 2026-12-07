@@ -64,3 +64,9 @@ test('unknown routes still show Page Not Found', () => {
   }
   assert.equal(resolveDocumentTitle('/', null), 'SPICES')
 })
+
+test('PO history routes have the intended title for both inventory roles', () => {
+  for (const role of ['storekeeper', 'superadmin']) {
+    assert.equal(resolveDocumentTitle(`/${role}/inventory/po-history`, null), 'PO History | SPICES')
+  }
+})

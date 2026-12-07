@@ -27,6 +27,10 @@ const getMenuCreatePageTitle = (state: unknown) => {
 }
 
 const titleMatchers: TitleMatcher[] = [
+  ...['storekeeper', 'superadmin'].map((role) => ({
+    path: `/${role}/inventory/po-history`,
+    getPageTitle: () => 'PO History',
+  })),
   ...['storekeeper', 'superadmin', 'unit-manager'].map((role) => ({
     path: `/${role}/inventory/dashboard`,
     getPageTitle: () => 'Inventory Dashboard',

@@ -39,6 +39,7 @@ const InventoryReceiptForm = ({
 }: Props) => {
   const [receivedDate, setReceivedDate] = useState(() => receipt ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(receipt.occurredAt)) : todayWib())
   const [reference, setReference] = useState(receipt?.reference ?? '')
+  const [poCheck, setPoCheck] = useState<{ reference: string; error: string } | null>(null)
   const [note, setNote] = useState(receipt?.note ?? '')
   const [search, setSearch] = useState('')
   const [options, setOptions] = useState<InventoryItem[]>([])
@@ -200,9 +201,28 @@ const InventoryReceiptForm = ({
     )
   }
 
+  useEffect(() => {
+    if (!reference.trim()) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ site, reference })
+      if (receipt) params.set('receiptId', receipt._id)
+      apiFetch<{ alreadyImported: boolean }>(`/inventory/po-check?${params}`, { signal: controller.signal }, accessToken)
+        .then((result) => {
+          if (!controller.signal.aborted) setPoCheck({ reference, error: result.alreadyImported ? 'No PO ini sudah pernah masuk.' : '' })
+        })
+        .catch((reason) => {
+          if (!controller.signal.aborted) setPoCheck({ reference, error: reason instanceof Error ? reason.message : 'Unable to check PO number.' })
+        })
+    }, 300)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [reference, site, accessToken, receipt])
+  const poPending = Boolean(reference.trim()) && poCheck?.reference !== reference
+  const poError = poCheck?.reference === reference ? poCheck.error : ''
+
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (inFlight.current) return
+    if (inFlight.current || poPending || poError) return
     if (
       !rows.length ||
       rows.some(
@@ -290,9 +310,12 @@ const InventoryReceiptForm = ({
             <input
               maxLength={200}
               value={reference}
+              aria-invalid={Boolean(poError)}
               onChange={(event) => setReference(event.target.value)}
               className={field}
             />
+            {poPending && <span className="text-muted">Checking No PO...</span>}
+            {poError && <span role="alert" className="block text-red-600">{poError}</span>}
           </label>
         </div>
         {receipt ? (
@@ -361,7 +384,7 @@ const InventoryReceiptForm = ({
       <div className="flex flex-wrap justify-end gap-3">
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || poPending || Boolean(poError)}
           className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
         >
           {busy ? 'Saving...' : 'Save'}

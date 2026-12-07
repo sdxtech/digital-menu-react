@@ -141,6 +141,33 @@ export class InventoryController {
     return this.inventory.history(await this.site(req, query), query, true);
   }
 
+  @Get('purchase-orders')
+  async purchaseOrders(
+    @Req() req: AuthenticatedRequest,
+    @Query() query: InventoryQueryDto,
+  ) {
+    return this.inventory.purchaseOrderHistory(
+      await this.site(req, query),
+      query,
+    );
+  }
+
+  @Get('po-check')
+  async checkPurchaseOrder(
+    @Req() req: AuthenticatedRequest,
+    @Query() query: InventoryQueryDto,
+    @Query('reference') reference: string,
+    @Query('receiptId') receiptId?: string,
+  ) {
+    if (typeof reference !== 'string' || reference.length > 200)
+      throw new BadRequestException('Enter a valid PO number.');
+    return this.inventory.checkPurchaseOrder(
+      await this.site(req, query),
+      reference,
+      receiptId,
+    );
+  }
+
   @Get('receipts/:id')
   async receipt(
     @Req() req: AuthenticatedRequest,

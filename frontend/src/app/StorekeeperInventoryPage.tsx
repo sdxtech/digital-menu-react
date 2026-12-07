@@ -5,19 +5,21 @@ import { apiFetch } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import InventoryWorkspace from '../components/inventory/InventoryWorkspace'
 import InventoryDashboard from '../components/inventory/InventoryDashboard'
+import InventoryPoHistory from '../components/inventory/InventoryPoHistory'
 
 type InventoryFeatureFlag = {
   enabled: boolean
 }
 
-const StorekeeperInventoryPage = ({ dashboard = false }: { dashboard?: boolean }) => {
+const StorekeeperInventoryPage = ({ dashboard = false, poHistory = false }: { dashboard?: boolean; poHistory?: boolean }) => {
   const { accessToken, user } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const isSuperadmin = user?.role === 'superadmin'
   const requiresFeatureFlag = user?.role === 'storekeeper'
-  const isConfiguration = !dashboard && isSuperadmin && searchParams.get('view') === 'configuration'
+  const isConfiguration = !dashboard && !poHistory && isSuperadmin && searchParams.get('view') === 'configuration'
+  const useProductionFilterStyle = !dashboard && !isConfiguration
   const currentView =
-    dashboard ? 'Inventory Dashboard' : isConfiguration ? 'Inventory Configuration' :
+    poHistory ? 'PO History' : dashboard ? 'Inventory Dashboard' : isConfiguration ? 'Inventory Configuration' :
       searchParams.get('view') === 'movements' ? 'Stock Movement' : 'List of Inventory'
   const [inventoryEnabled, setInventoryEnabled] = useState<boolean | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -126,7 +128,7 @@ const StorekeeperInventoryPage = ({ dashboard = false }: { dashboard?: boolean }
   }, [fetchInventoryStatus, isConfiguration, requiresFeatureFlag])
 
   const siteSelector = isSuperadmin ? (
-    <label className="block space-y-1 text-sm">
+    <label className={useProductionFilterStyle ? 'block text-xs font-medium text-black' : 'block space-y-1 text-sm'}>
       <span className="font-medium">Site</span>
       <select
         value={site}
@@ -141,7 +143,9 @@ const StorekeeperInventoryPage = ({ dashboard = false }: { dashboard?: boolean }
           else nextParams.delete('site')
           setSearchParams(nextParams, { replace: true })
         }}
-        className="w-full rounded-md border border-border bg-surface px-3 py-2"
+        className={useProductionFilterStyle
+          ? 'mt-2 w-full min-w-0 rounded-xl border border-black bg-white px-3 py-2 text-xs text-black shadow-sm outline-none [color-scheme:light] focus:border-black focus:ring-4 focus:ring-accent-blue/20'
+          : 'w-full rounded-md border border-border bg-surface px-3 py-2'}
       >
         <option value="">{dashboard ? 'All Sites' : 'Select a site...'}</option>
         {sites.map((option) => (
@@ -251,7 +255,10 @@ const StorekeeperInventoryPage = ({ dashboard = false }: { dashboard?: boolean }
               {sitesError}
             </p>
           ) : null}
-          {accessToken && dashboard ? (
+          {accessToken && poHistory ? (
+            <InventoryPoHistory key={site} site={site} accessToken={accessToken}
+              siteSelector={siteSelector} />
+          ) : accessToken && dashboard ? (
             <InventoryDashboard
               key={site}
               site={site}

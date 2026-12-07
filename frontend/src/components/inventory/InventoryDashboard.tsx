@@ -279,7 +279,7 @@ const InventoryDashboard = ({ site, allSites = false, accessToken, siteSelector,
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                       <thead className="bg-primary text-white">
-                        <tr>{['Date (WIB)', ...(allSites ? ['Site'] : []), 'Transaction', 'Reference', 'Quantity', 'UOM', 'User'].map((title) => <th key={title} scope="col" className="px-3 py-2">{title}</th>)}</tr>
+                        <tr>{['Date', ...(allSites ? ['Site'] : []), 'Transaction', 'Reference', 'Quantity', 'UOM', 'User'].map((title) => <th key={title} scope="col" className="px-3 py-2">{title}</th>)}</tr>
                       </thead>
                       <tbody>
                         {history.data.items.map((entry) => (

@@ -2,8 +2,155 @@ import { ConflictException } from '@nestjs/common';
 import type { ClientSession, Connection } from 'mongoose';
 import { InventoryService } from './inventory.service';
 import { Workbook } from 'exceljs';
+import { InventoryQueryDto } from './inventory.dto';
 
 describe('Inventory database prerequisites', () => {
+  it('lists recorded PO receipts with literal search, pagination and safe source details', async () => {
+    const recorded = [
+      'receipt-po:PO/[1]',
+      'receipt:manual',
+      'receipt-edit:old:req',
+    ].map((sourceKey, index) => ({
+      _id: `receipt-${index}`,
+      reference: 'PO/[1]',
+      sourceKey,
+      occurredAt: new Date('2026-11-18T17:00:00Z'),
+      createdAt: new Date(),
+      actor: 'Storekeeper (internal-id)',
+      lines: [],
+      ...(index === 0 ? { reversedAt: new Date() } : {}),
+      payloadHash: 'internal',
+    }));
+    const chain = {
+      sort: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      lean: () => Promise.resolve(recorded),
+    };
+    const find = jest.fn().mockReturnValue(chain);
+    const countDocuments = jest.fn().mockResolvedValue(3);
+    const inventory = new InventoryService(
+      {} as never,
+      {} as never,
+      { find, countDocuments } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const result = await inventory.purchaseOrderHistory('S001', {
+      ...new InventoryQueryDto(),
+      search: 'PO/[1]',
+      page: 2,
+      limit: 20,
+      from: '2026-11-19',
+      to: '2026-11-20',
+    });
+    const filter = find.mock.calls[0] as unknown as [
+      {
+        site: string;
+        kind: string;
+        reference: RegExp;
+        $or: Array<{ reference: RegExp }>;
+        occurredAt: { $gte: Date; $lte: Date };
+      },
+    ];
+    expect(filter[0]).toMatchObject({ site: 'S001', kind: 'receipt' });
+    expect(filter[0].reference.test('   ')).toBe(false);
+    expect(filter[0].reference.test('PO/1')).toBe(true);
+    expect(filter[0].$or[0].reference.test('PO/[1]')).toBe(true);
+    expect(filter[0].$or[0].reference.test('PO/1')).toBe(false);
+    expect(filter[0].occurredAt.$gte).toEqual(new Date('2026-11-18T17:00:00Z'));
+    expect(chain.skip).toHaveBeenCalledWith(20);
+    expect(chain.limit).toHaveBeenCalledWith(20);
+    expect(countDocuments).toHaveBeenCalledWith(filter[0]);
+    expect(result.items.map((item) => item.source)).toEqual([
+      'import',
+      'manual',
+      'edit',
+    ]);
+    expect(result.items[0].reversedAt).toBeDefined();
+    expect(result.items[0].actor).toBe('Storekeeper');
+    expect(result.items[0]).not.toHaveProperty('payloadHash');
+    expect(result.items[0]).not.toHaveProperty('sourceKey');
+    expect(result.total).toBe(3);
+  });
+  it('matches legacy manual PO references literally, ignoring case and outer whitespace', async () => {
+    const exists = jest
+      .fn<Promise<{ _id: string }>, [unknown]>()
+      .mockResolvedValue({ _id: 'saved' });
+    const inventory = new InventoryService(
+      {} as never,
+      {} as never,
+      { exists } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      inventory.checkPurchaseOrder('S001', ' po/[1]. '),
+    ).resolves.toEqual({ alreadyImported: true });
+    const filter = exists.mock.calls[0][0] as {
+      site: string;
+      kind: string;
+      $or: Array<{ reference?: RegExp }>;
+    };
+    expect(filter.site).toBe('S001');
+    expect(filter.kind).toBe('receipt');
+    const pattern = filter.$or[1].reference!;
+    expect(pattern.test('  PO/[1].  ')).toBe(true);
+    expect(pattern.test('PO/1x')).toBe(false);
+    await expect(inventory.checkPurchaseOrder('S001', ' ')).resolves.toEqual({
+      alreadyImported: false,
+    });
+    expect(exists).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a duplicate manual receipt before normalizing or writing stock', async () => {
+    const session = {
+      withTransaction: async (work: () => Promise<unknown>) => work(),
+      endSession: jest.fn(),
+    };
+    const create = jest.fn();
+    const inventory = new InventoryService(
+      { startSession: () => Promise.resolve(session) } as never,
+      {
+        findOneAndUpdate: () => ({ lean: () => Promise.resolve({}) }),
+      } as never,
+      {
+        findOne: () => ({
+          session: () => ({ lean: () => Promise.resolve(null) }),
+        }),
+        exists: () => ({ session: () => Promise.resolve({ _id: 'existing' }) }),
+        create,
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const normalize = jest.spyOn(inventory, 'normalizeLines');
+    await expect(
+      inventory.createReceipt(
+        'S001',
+        {
+          requestId: 'request',
+          receivedDate: '2026-11-19',
+          reference: 'PO/1',
+          lines: [],
+        },
+        { id: 'user', name: 'Storekeeper' },
+      ),
+    ).rejects.toThrow('sudah pernah masuk');
+    expect(normalize).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it.each([
     { actualQty: 5, expectedDelta: -1 },
     { actualQty: 6, expectedDelta: null },

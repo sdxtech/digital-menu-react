@@ -193,6 +193,7 @@ const navItems = [
       { label: 'Inventory Dashboard', to: '/superadmin/inventory/dashboard', icon: (className: string) => <i className={`bi bi-speedometer2 ${className}`} aria-hidden="true" /> },
       { label: 'List of Inventory', to: '/superadmin/inventory?view=stock', breadcrumbPaths: ['/superadmin/inventory/receive-goods', '/superadmin/inventory/import-po'], icon: (className: string) => <i className={`bi bi-box-seam ${className}`} aria-hidden="true" /> },
       { label: 'Stock Movement', to: '/superadmin/inventory?view=movements', icon: (className: string) => <i className={`bi bi-arrow-left-right ${className}`} aria-hidden="true" /> },
+      { label: 'PO History', to: '/superadmin/inventory/po-history', icon: (className: string) => <i className={`bi bi-receipt ${className}`} aria-hidden="true" /> },
       { label: 'Inventory Configuration', to: '/superadmin/inventory?view=configuration', icon: (className: string) => <i className={`bi bi-gear ${className}`} aria-hidden="true" /> },
     ],
   },
