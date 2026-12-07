@@ -42,6 +42,25 @@ describe('Inventory authorization', () => {
     ).rejects.toThrow('User site is required');
   });
 
+  it.each([
+    [AppRole.Storekeeper, 'S001', 'S001'],
+    [AppRole.Superadmin, undefined, 'S002'],
+  ])('scopes PO history for %s', async (role, assignedSite, expectedSite) => {
+    const inventory = {
+      resolveSite: jest.fn((site: string) => Promise.resolve(site)),
+      purchaseOrderHistory: jest.fn(),
+    };
+    const controller = new InventoryController(
+      inventory as unknown as InventoryService,
+    );
+    const query = { ...new InventoryQueryDto(), site: 'S002', search: 'PO/1' };
+    await controller.purchaseOrders(request(role, assignedSite), query);
+    expect(inventory.purchaseOrderHistory).toHaveBeenCalledWith(
+      expectedSite,
+      query,
+    );
+  });
+
   it('uses the assigned site for a unit manager dashboard', async () => {
     const inventory = {
       resolveSite: jest.fn((site: string) => Promise.resolve(site)),
@@ -151,6 +170,15 @@ describe('Inventory authorization', () => {
     }
     expect(
       guard.canActivate(context(AppRole.UnitManager, 'createReceipt')),
+    ).toBe(false);
+    expect(
+      guard.canActivate(context(AppRole.Storekeeper, 'purchaseOrders')),
+    ).toBe(true);
+    expect(
+      guard.canActivate(context(AppRole.Superadmin, 'purchaseOrders')),
+    ).toBe(true);
+    expect(
+      guard.canActivate(context(AppRole.UnitManager, 'purchaseOrders')),
     ).toBe(false);
   });
 });

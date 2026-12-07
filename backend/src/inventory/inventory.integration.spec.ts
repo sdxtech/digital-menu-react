@@ -102,6 +102,82 @@ integration('Inventory MongoDB transactions', () => {
     expect(await entries.countDocuments({ site, kind: 'receipt' })).toBe(1);
   });
 
+  it('recognizes legacy manual PO numbers during preview and import', async () => {
+    await activate();
+    await entries.create({
+      site: 'S001',
+      sourceKey: 'receipt:legacy',
+      kind: 'receipt',
+      reference: ' po/[1]. ',
+      occurredAt: new Date(),
+      actor: 'Legacy',
+      lines: [{ ...line, name: 'Rice' }],
+    });
+    const workbook = new Workbook();
+    workbook.addWorksheet('PO').addRows([
+      [
+        'Display Name',
+        'Order Lines/Product/Product Code',
+        'Order Lines/Product',
+        'Order Lines/Quantity',
+        'Order Lines/Unit of Measure',
+        'R',
+      ],
+      ['PO/[1].', 'IT001', 'Rice', 10, 'KG', 10],
+    ]);
+    const file = Buffer.from(await workbook.xlsx.writeBuffer());
+    const preview = await inventory.previewPurchaseOrders('S001', file);
+    expect(preview.groups[0].alreadyImported).toBe(true);
+    await expect(
+      inventory.confirmPurchaseOrders(
+        'S001',
+        file,
+        {
+          receivedDate: '2026-11-19',
+          quantities: JSON.stringify({ 2: 10 }),
+        },
+        actor,
+      ),
+    ).rejects.toThrow('already been imported');
+    expect(await balance()).toBe(20);
+  });
+
+  it('serializes duplicate manual receipts, permits retries and isolates sites', async () => {
+    await activate();
+    await inventory.activate('S002', [line], actor);
+    const input = {
+      requestId: randomUUID(),
+      receivedDate: '2026-11-19',
+      reference: 'PO/1',
+      lines: [line],
+    };
+    const results = await Promise.allSettled([
+      inventory.createReceipt('S001', input, actor),
+      inventory.createReceipt(
+        'S001',
+        { ...input, requestId: randomUUID(), reference: ' po/1 ' },
+        actor,
+      ),
+    ]);
+    expect(
+      results.filter((result) => result.status === 'fulfilled'),
+    ).toHaveLength(1);
+    expect(await balance()).toBe(20);
+    await expect(
+      inventory.createReceipt(
+        'S001',
+        { ...input, requestId: randomUUID() },
+        actor,
+      ),
+    ).rejects.toThrow('sudah pernah masuk');
+    const saved = await inventory.createReceipt('S002', input, actor);
+    const retry = await inventory.createReceipt('S002', input, actor);
+    expect(String(retry._id)).toBe(String(saved._id));
+    expect(
+      await entries.countDocuments({ site: 'S002', kind: 'receipt' }),
+    ).toBe(1);
+  });
+
   beforeAll(async () => {
     const parsed = new URL(uri!);
     if (
