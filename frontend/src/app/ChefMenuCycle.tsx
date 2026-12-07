@@ -1603,25 +1603,20 @@ const ChefMenuCycle = ({
       </div>
 
       <div className="rounded-md border border-border bg-surface p-6 shadow-sm">
-        <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-4">
           <div>
             <h3 className="font-semibold text-foreground">
               Production input
             </h3>
-            <p className="mt-1 text-xs text-muted">
-              Enter menus to be produced
-            </p>
-            <p className="mt-3 text-xs text-muted">
-              Only recipes approved by the Unit Manager can be selected.
-            </p>
           </div>
-          <div className="flex flex-wrap items-end gap-3">
+          <hr className="-mx-6 border-t border-gray-300" />
+          <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-6 [&>div]:min-w-0">
             {allowIngredientCostSync ? (
               <button
                 type="button"
                 onClick={handleBackfillIngredientCosts}
                 disabled={!accessToken || costSyncLoading || siteDataLoading}
-                className="inline-flex items-center gap-2 rounded-md border border-primary/40 bg-primary-soft px-4 py-2 text-xs font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-md border border-black bg-primary-soft px-4 py-2 text-xs font-semibold text-black disabled:cursor-not-allowed disabled:opacity-100 disabled:text-black"
               >
                 <i className="bi bi-arrow-repeat text-base" aria-hidden="true" />
                 <span>
@@ -1631,14 +1626,14 @@ const ChefMenuCycle = ({
             ) : null}
             {requireProductionSite ? (
               <div>
-                <label className="text-xs font-medium text-muted">
+                <label className="text-xs font-medium text-black">
                   Production site
                 </label>
                 <select
                   value={productionSite}
                   disabled={Boolean(draftProductionCode)}
                   onChange={(event) => setProductionSite(event.target.value)}
-                  className="mt-2 w-full min-w-[220px] rounded-xl border border-border bg-white px-3 py-2 text-xs shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+                  className="mt-2 w-full min-w-0 rounded-xl border border-black bg-white text-black [color-scheme:light] px-3 py-2 text-xs shadow-sm outline-none focus:border-black focus:ring-4 focus:ring-accent-blue/20"
                 >
                   <option value="">Select site</option>
                   {sortedProductionSiteOptions.map((site) => (
@@ -1652,7 +1647,7 @@ const ChefMenuCycle = ({
             {requireProductionActors ? (
               <>
                 <div>
-                  <label className="text-xs font-medium text-muted">
+                  <label className="text-xs font-medium text-black">
                     Unit Manager
                   </label>
                   <select
@@ -1661,7 +1656,7 @@ const ChefMenuCycle = ({
                       setProductionUnitManagerId(event.target.value)
                     }
                     disabled={!siteDataReady || siteDataLoading}
-                    className="mt-2 w-full min-w-[220px] rounded-xl border border-border bg-white px-3 py-2 text-xs shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="mt-2 w-full min-w-0 rounded-xl border border-black bg-white text-black [color-scheme:light] px-3 py-2 text-xs shadow-sm outline-none focus:border-black focus:ring-4 focus:ring-accent-blue/20 disabled:cursor-not-allowed disabled:opacity-100 disabled:text-black"
                   >
                     <option value="">Select unit manager</option>
                     {unitManagerOptions.map((user) => (
@@ -1672,14 +1667,14 @@ const ChefMenuCycle = ({
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-muted">
-                    Assisted chef
+                  <label className="text-xs font-medium text-black">
+                    Chef
                   </label>
                   <select
                     value={productionChefId}
                     disabled={Boolean(draftProductionCode) || !siteDataReady || siteDataLoading}
                     onChange={(event) => setProductionChefId(event.target.value)}
-                    className="mt-2 w-full min-w-[220px] rounded-xl border border-border bg-white px-3 py-2 text-xs shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="mt-2 w-full min-w-0 rounded-xl border border-black bg-white text-black [color-scheme:light] px-3 py-2 text-xs shadow-sm outline-none focus:border-black focus:ring-4 focus:ring-accent-blue/20 disabled:cursor-not-allowed disabled:opacity-100 disabled:text-black"
                   >
                     <option value="">Select chef</option>
                     {chefOptions.map((user) => (
@@ -1692,18 +1687,18 @@ const ChefMenuCycle = ({
               </>
             ) : null}
             <div>
-              <label className="text-xs font-medium text-muted">
-                Production date (pick once)
+              <label className="text-xs font-medium text-black">
+                Production date
               </label>
               <input
                 type="date"
                 value={productionDate}
                 onChange={(event) => setProductionDate(event.target.value)}
-                className="mt-2 w-full max-w-[220px] rounded-xl border border-border bg-white px-3 py-2 text-xs shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
+                className="mt-2 w-full min-w-0 rounded-xl border border-black bg-white text-black [color-scheme:light] px-3 py-2 text-xs shadow-sm outline-none focus:border-black focus:ring-4 focus:ring-accent-blue/20"
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-muted">
+              <label className="text-xs font-medium text-black">
                 Client name
               </label>
               <select
@@ -1712,7 +1707,7 @@ const ChefMenuCycle = ({
                 disabled={
                   !clientSiteCode || productionClientLoading || productionClients.length === 0
                 }
-                className="mt-2 w-full min-w-[220px] rounded-xl border border-border bg-white px-3 py-2 text-xs shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20 disabled:cursor-not-allowed disabled:opacity-60"
+                className="mt-2 w-full min-w-0 rounded-xl border border-black bg-white text-black [color-scheme:light] px-3 py-2 text-xs shadow-sm outline-none focus:border-black focus:ring-4 focus:ring-accent-blue/20 disabled:cursor-not-allowed disabled:opacity-100 disabled:text-black"
               >
                 <option value="">
                   {productionClientLoading
@@ -1731,15 +1726,9 @@ const ChefMenuCycle = ({
           </div>
         </div>
 
-        {requireProductionSite ? (
+        {requireProductionSite && productionSite && (siteDataLoading || siteDataError) ? (
           <div className="mt-4 rounded-md border border-border bg-background px-4 py-3 text-xs text-muted">
-            {!productionSite
-              ? 'Select a production site to load site recipes and available users.'
-              : siteDataLoading
-                ? 'Loading site recipes and users...'
-                : siteDataError
-                  ? siteDataError
-                  : `Loaded ${availableRecipes.length} approved recipes, ${unitManagerOptions.length} unit managers, and ${chefOptions.length} chefs for ${productionSite}.`}
+            {siteDataLoading ? 'Loading site recipes and users...' : siteDataError}
           </div>
         ) : null}
 
