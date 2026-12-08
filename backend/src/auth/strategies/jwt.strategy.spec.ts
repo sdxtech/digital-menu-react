@@ -5,6 +5,7 @@ import { AppRole } from '../roles.constants';
 describe('JwtStrategy session revocation', () => {
   const payload = {
     sub: 'user-1',
+    sid: 'session-1',
     name: 'Chef',
     email: 'chef@corp.test',
     roles: [AppRole.CorporateChef],
@@ -20,13 +21,14 @@ describe('JwtStrategy session revocation', () => {
     const users = {
       findByIdWithSessionState: jest.fn().mockResolvedValue({
         id: 'user-1',
+        sid: 'session-1',
         isActive: true,
-        refreshTokenHash: 'current-refresh-hash',
+        refreshTokenDigest: 'current-refresh-hash',
         sessionVersion,
         lastActivityAt: new Date(),
       }),
       touchLastActivity: jest.fn(),
-      setRefreshToken: jest.fn(),
+      revokeSession: jest.fn(),
     };
     const sites = {
       findSummariesByCodes: jest.fn().mockResolvedValue(new Map()),

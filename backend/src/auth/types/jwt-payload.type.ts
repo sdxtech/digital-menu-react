@@ -13,6 +13,7 @@ export type JwtPayload = {
   corporateSite?: boolean;
   approvalSites?: string[];
   sessionVersion?: number;
+  sid?: string;
   iat?: number;
   exp?: number;
 };

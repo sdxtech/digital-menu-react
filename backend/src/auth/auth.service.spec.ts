@@ -4,6 +4,15 @@ import { AuthService } from './auth.service';
 import { AppRole } from './roles.constants';
 
 describe('AuthService', () => {
+  const otp = {
+    send: jest.fn().mockResolvedValue({ challengeId: 'challenge' }),
+    read: jest.fn(),
+    consume: jest.fn(),
+    isTrustedToday: jest.fn().mockResolvedValue(false),
+    trustUntilMidnight: jest
+      .fn()
+      .mockResolvedValue({ token: 'trusted-token', expiresAt: 1796749200000 }),
+  };
   const env = {
     JWT_ACCESS_SECRET: 'access-secret',
     JWT_REFRESH_SECRET: 'refresh-secret',
@@ -24,8 +33,11 @@ describe('AuthService', () => {
   const makeUsers = () => ({
     create: jest.fn(),
     findByEmail: jest.fn(),
+    findById: jest.fn(),
     findByIdWithRefreshToken: jest.fn(),
-    setRefreshToken: jest.fn(),
+    startSession: jest.fn().mockResolvedValue(true),
+    rotateSession: jest.fn().mockResolvedValue(true),
+    revokeSession: jest.fn(),
   });
 
   const makeSites = () => ({
@@ -48,21 +60,27 @@ describe('AuthService', () => {
       sites as never,
       jwt as never,
       config as never,
+      otp as never,
     );
 
     const refreshToken = 'old-refresh-token';
-    const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
+    const refreshTokenDigest = await bcrypt.hash(refreshToken, 10);
     users.findByIdWithRefreshToken.mockResolvedValue({
       id: 'user-1',
+      sid: 'session-1',
       name: 'Chef',
       email: 'chef@corp.test',
       isActive: true,
       roles: [AppRole.Chef],
       sites: ['SITE-001'],
       lastActivityAt: new Date(),
-      refreshTokenHash,
+      refreshTokenDigest,
     });
-    jwt.verifyAsync.mockResolvedValue({ sub: 'user-1' });
+    jwt.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      sid: 'session-1',
+      jti: 'refresh-1',
+    });
     jwt.signAsync
       .mockResolvedValueOnce('new-access-token')
       .mockResolvedValueOnce('new-refresh-token');
@@ -73,9 +91,13 @@ describe('AuthService', () => {
       accessToken: 'new-access-token',
       refreshToken: 'new-refresh-token',
     });
-    expect(users.setRefreshToken).toHaveBeenCalledWith(
+    expect(users.rotateSession).toHaveBeenCalledWith(
       'user-1',
+      'session-1',
+      0,
+      refreshToken,
       'new-refresh-token',
+      28800000,
     );
   });
 
@@ -89,24 +111,31 @@ describe('AuthService', () => {
       sites as never,
       jwt as never,
       config as never,
+      otp as never,
     );
 
     users.findByIdWithRefreshToken.mockResolvedValue({
       id: 'user-1',
+      sid: 'session-1',
       name: 'Chef',
       email: 'chef@corp.test',
       isActive: true,
       roles: [AppRole.Chef],
       sites: ['SITE-001'],
       lastActivityAt: new Date(),
-      refreshTokenHash: await bcrypt.hash('another-token', 10),
+      refreshTokenDigest: await bcrypt.hash('another-token', 10),
     });
-    jwt.verifyAsync.mockResolvedValue({ sub: 'user-1' });
+    jwt.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      sid: 'session-1',
+      jti: 'refresh-1',
+    });
 
+    users.rotateSession.mockResolvedValue(false);
     await expect(service.refresh('wrong-token')).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
-    expect(users.setRefreshToken).not.toHaveBeenCalled();
+    expect(users.startSession).not.toHaveBeenCalled();
   });
 
   it('rejects a refresh token issued before a password change', async () => {
@@ -117,20 +146,26 @@ describe('AuthService', () => {
       makeSites() as never,
       jwt as never,
       makeConfig() as never,
+      otp as never,
     );
 
     users.findByIdWithRefreshToken.mockResolvedValue({
       id: 'user-1',
       isActive: true,
       sessionVersion: 2,
-      refreshTokenHash: await bcrypt.hash('old-refresh-token', 10),
+      refreshTokenDigest: await bcrypt.hash('old-refresh-token', 10),
     });
-    jwt.verifyAsync.mockResolvedValue({ sub: 'user-1', sessionVersion: 1 });
+    jwt.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      sid: 'session-1',
+      jti: 'refresh-1',
+      sessionVersion: 1,
+    });
 
     await expect(service.refresh('old-refresh-token')).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
-    expect(users.setRefreshToken).not.toHaveBeenCalled();
+    expect(users.startSession).not.toHaveBeenCalled();
   });
 
   it('revokes session when refresh token is idle-timed out', async () => {
@@ -143,28 +178,34 @@ describe('AuthService', () => {
       sites as never,
       jwt as never,
       config as never,
+      otp as never,
     );
 
     const refreshToken = 'old-refresh-token';
     users.findByIdWithRefreshToken.mockResolvedValue({
       id: 'user-1',
+      sid: 'session-1',
       name: 'Chef',
       email: 'chef@corp.test',
       isActive: true,
       roles: [AppRole.Chef],
       sites: ['SITE-001'],
       lastActivityAt: new Date(Date.now() - 481 * 60 * 1000),
-      refreshTokenHash: await bcrypt.hash(refreshToken, 10),
+      refreshTokenDigest: await bcrypt.hash(refreshToken, 10),
     });
-    jwt.verifyAsync.mockResolvedValue({ sub: 'user-1' });
+    jwt.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      sid: 'session-1',
+      jti: 'refresh-1',
+    });
 
     await expect(service.refresh(refreshToken)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
-    expect(users.setRefreshToken).toHaveBeenCalledWith('user-1', null);
+    expect(users.revokeSession).toHaveBeenCalledWith('user-1', 'session-1');
   });
 
-  it('stores refresh token hash on login', async () => {
+  it('issues tokens only after OTP verification', async () => {
     const users = makeUsers();
     const sites = makeSites();
     const jwt = makeJwt();
@@ -174,10 +215,12 @@ describe('AuthService', () => {
       sites as never,
       jwt as never,
       config as never,
+      otp as never,
     );
 
     users.findByEmail.mockResolvedValue({
       id: 'user-1',
+      sid: 'session-1',
       name: 'Chef',
       email: 'chef@corp.test',
       passwordHash: await bcrypt.hash('secret-pass', 10),
@@ -190,13 +233,26 @@ describe('AuthService', () => {
       .mockResolvedValueOnce('refresh-token');
 
     const result = await service.login('chef@corp.test', 'secret-pass');
+    expect(jwt.signAsync).not.toHaveBeenCalled();
+    users.findById.mockResolvedValue(await users.findByEmail('chef@corp.test'));
+    otp.read.mockResolvedValue({
+      userId: 'user-1',
+      email: 'chef@corp.test',
+      version: 0,
+    });
+    const verified = await service.verifyOtp('challenge', '000001');
 
-    expect(result).toEqual({
+    expect(result).toEqual({ challengeId: 'challenge' });
+    expect(verified).toEqual({
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
+      trustedDevice: { token: 'trusted-token', expiresAt: 1796749200000 },
     });
-    expect(users.setRefreshToken).toHaveBeenCalledWith(
+    expect(users.startSession).toHaveBeenCalledWith(
       'user-1',
+      'chef@corp.test',
+      expect.any(Number),
+      expect.any(String),
       'refresh-token',
     );
   });
@@ -211,6 +267,7 @@ describe('AuthService', () => {
       sites as never,
       jwt as never,
       config as never,
+      otp as never,
     );
 
     users.findByEmail.mockResolvedValue({
@@ -227,7 +284,7 @@ describe('AuthService', () => {
       service.login('norole@corp.test', 'secret-pass'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(jwt.signAsync).not.toHaveBeenCalled();
-    expect(users.setRefreshToken).not.toHaveBeenCalled();
+    expect(users.startSession).not.toHaveBeenCalled();
   });
 
   it('rejects non-superadmin login when no site is assigned', async () => {
@@ -240,10 +297,12 @@ describe('AuthService', () => {
       sites as never,
       jwt as never,
       config as never,
+      otp as never,
     );
 
     users.findByEmail.mockResolvedValue({
       id: 'user-1',
+      sid: 'session-1',
       name: 'Chef',
       email: 'chef@corp.test',
       passwordHash: await bcrypt.hash('secret-pass', 10),
@@ -256,7 +315,7 @@ describe('AuthService', () => {
       service.login('chef@corp.test', 'secret-pass'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(jwt.signAsync).not.toHaveBeenCalled();
-    expect(users.setRefreshToken).not.toHaveBeenCalled();
+    expect(users.startSession).not.toHaveBeenCalled();
   });
 
   it('allows superadmin login without a site assignment', async () => {
@@ -269,6 +328,7 @@ describe('AuthService', () => {
       sites as never,
       jwt as never,
       config as never,
+      otp as never,
     );
 
     users.findByEmail.mockResolvedValue({
@@ -285,10 +345,22 @@ describe('AuthService', () => {
       .mockResolvedValueOnce('refresh-token');
 
     const result = await service.login('admin@corp.test', 'secret-pass');
+    expect(jwt.signAsync).not.toHaveBeenCalled();
+    users.findById.mockResolvedValue(
+      await users.findByEmail('admin@corp.test'),
+    );
+    otp.read.mockResolvedValue({
+      userId: 'admin-1',
+      email: 'admin@corp.test',
+      version: 0,
+    });
+    const verified = await service.verifyOtp('challenge', '000001');
 
-    expect(result).toEqual({
+    expect(result).toEqual({ challengeId: 'challenge' });
+    expect(verified).toEqual({
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
+      trustedDevice: { token: 'trusted-token', expiresAt: 1796749200000 },
     });
     expect(jwt.signAsync).toHaveBeenNthCalledWith(
       1,
@@ -302,8 +374,11 @@ describe('AuthService', () => {
       }),
       { expiresIn: '8h' },
     );
-    expect(users.setRefreshToken).toHaveBeenCalledWith(
+    expect(users.startSession).toHaveBeenCalledWith(
       'admin-1',
+      'admin@corp.test',
+      expect.any(Number),
+      expect.any(String),
       'refresh-token',
     );
   });
@@ -318,6 +393,7 @@ describe('AuthService', () => {
       sites as never,
       jwt as never,
       config as never,
+      otp as never,
     );
 
     users.findByEmail.mockResolvedValue({
@@ -334,6 +410,16 @@ describe('AuthService', () => {
       .mockResolvedValueOnce('refresh-token');
 
     await service.login('admin@corp.test', 'secret-pass');
+    expect(jwt.signAsync).not.toHaveBeenCalled();
+    users.findById.mockResolvedValue(
+      await users.findByEmail('admin@corp.test'),
+    );
+    otp.read.mockResolvedValue({
+      userId: 'admin-1',
+      email: 'admin@corp.test',
+      version: 0,
+    });
+    await service.verifyOtp('challenge', '000001');
 
     expect(jwt.signAsync).toHaveBeenNthCalledWith(
       1,
@@ -347,5 +433,118 @@ describe('AuthService', () => {
       }),
       { expiresIn: '8h' },
     );
+  });
+  it('logs in without sending an email when this browser is trusted today', async () => {
+    const users = makeUsers();
+    const jwt = makeJwt();
+    const localOtp = {
+      ...otp,
+      isTrustedToday: jest.fn().mockResolvedValue(true),
+      send: jest.fn(),
+    };
+    const service = new AuthService(
+      users as never,
+      makeSites() as never,
+      jwt as never,
+      makeConfig() as never,
+      localOtp as never,
+    );
+    users.findByEmail.mockResolvedValue({
+      id: 'user-1',
+      sid: 'session-1',
+      name: 'Chef',
+      email: 'chef@corp.test',
+      passwordHash: await bcrypt.hash('secret-pass', 10),
+      isActive: true,
+      roles: [AppRole.Chef],
+      sites: ['SITE-001'],
+      sessionVersion: 2,
+    });
+    jwt.signAsync
+      .mockResolvedValueOnce('access-token')
+      .mockResolvedValueOnce('refresh-token');
+
+    const result = await service.login(
+      'chef@corp.test',
+      'secret-pass',
+      'browser-token',
+    );
+
+    expect(localOtp.isTrustedToday).toHaveBeenCalledWith(
+      'user-1',
+      'chef@corp.test',
+      2,
+      'browser-token',
+    );
+    expect(localOtp.send).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+    });
+    expect(users.startSession).toHaveBeenCalledWith(
+      'user-1',
+      'chef@corp.test',
+      expect.any(Number),
+      expect.any(String),
+      'refresh-token',
+    );
+  });
+
+  it('requires a correct password even when a browser token is supplied', async () => {
+    const users = makeUsers();
+    const jwt = makeJwt();
+    const localOtp = {
+      ...otp,
+      isTrustedToday: jest.fn().mockResolvedValue(true),
+      send: jest.fn(),
+    };
+    const service = new AuthService(
+      users as never,
+      makeSites() as never,
+      jwt as never,
+      makeConfig() as never,
+      localOtp as never,
+    );
+    users.findByEmail.mockResolvedValue({
+      passwordHash: await bcrypt.hash('secret-pass', 10),
+      isActive: true,
+    });
+    await expect(
+      service.login('chef@corp.test', 'wrong-password', 'browser-token'),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(localOtp.isTrustedToday).not.toHaveBeenCalled();
+    expect(jwt.signAsync).not.toHaveBeenCalled();
+  });
+
+  it('requires OTP when browser trust has expired', async () => {
+    const users = makeUsers();
+    const jwt = makeJwt();
+    const localOtp = {
+      ...otp,
+      isTrustedToday: jest.fn().mockResolvedValue(false),
+      send: jest.fn().mockResolvedValue({ challengeId: 'new-day' }),
+    };
+    const service = new AuthService(
+      users as never,
+      makeSites() as never,
+      jwt as never,
+      makeConfig() as never,
+      localOtp as never,
+    );
+    users.findByEmail.mockResolvedValue({
+      id: 'user-1',
+      sid: 'session-1',
+      name: 'Chef',
+      email: 'chef@corp.test',
+      passwordHash: await bcrypt.hash('secret-pass', 10),
+      isActive: true,
+      roles: [AppRole.Chef],
+      sites: ['SITE-001'],
+    });
+    expect(
+      await service.login('chef@corp.test', 'secret-pass', 'expired-token'),
+    ).toEqual({ challengeId: 'new-day' });
+    expect(jwt.signAsync).not.toHaveBeenCalled();
+    expect(localOtp.send).toHaveBeenCalledTimes(1);
   });
 });

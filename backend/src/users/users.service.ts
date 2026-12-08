@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -118,13 +119,13 @@ export class UsersService {
   async findByIdWithRefreshToken(id: string) {
     return this.userModel
       .findById(id)
-      .select('+refreshTokenHash +lastActivityAt');
+      .select('+refreshTokenDigest +sid +lastActivityAt');
   }
 
   async findByIdWithSessionState(id: string) {
     return this.userModel
       .findById(id)
-      .select('+refreshTokenHash +lastActivityAt');
+      .select('+refreshTokenDigest +sid +lastActivityAt');
   }
 
   async findNamesByIds(ids: string[]) {
@@ -347,7 +348,12 @@ export class UsersService {
       {
         $set: { passwordHash },
         $inc: { sessionVersion: 1 },
-        $unset: { refreshTokenHash: 1, lastActivityAt: 1 },
+        $unset: {
+          refreshTokenHash: 1,
+          refreshTokenDigest: 1,
+          sid: 1,
+          lastActivityAt: 1,
+        },
       },
     );
 
@@ -379,42 +385,98 @@ export class UsersService {
       {
         $set: { passwordHash },
         $inc: { sessionVersion: 1 },
-        $unset: { refreshTokenHash: 1, lastActivityAt: 1 },
+        $unset: {
+          refreshTokenHash: 1,
+          refreshTokenDigest: 1,
+          sid: 1,
+          lastActivityAt: 1,
+        },
       },
     );
 
     return { id: user.id, email: user.email, name: user.name };
   }
 
-  async setRefreshToken(id: string, refreshToken: string | null) {
-    const user = await this.userModel
-      .findById(id)
-      .select('+refreshTokenHash +lastActivityAt');
-    if (!user) throw new NotFoundException('User not found');
-
-    if (!refreshToken) {
-      user.refreshTokenHash = undefined;
-      user.lastActivityAt = undefined;
-      await user.save();
-      return;
-    }
-
-    user.refreshTokenHash = await bcrypt.hash(refreshToken, 12);
-    user.lastActivityAt = new Date();
-    await user.save();
+  async startSession(
+    id: string,
+    email: string,
+    version: number,
+    sid: string,
+    refreshToken: string,
+  ) {
+    const result = await this.userModel.updateOne(
+      { _id: id, email, isActive: true, ...this.sessionVersionFilter(version) },
+      {
+        $set: {
+          sid,
+          refreshTokenDigest: this.refreshDigest(refreshToken),
+          lastActivityAt: new Date(),
+        },
+        $unset: { refreshTokenHash: 1 },
+      },
+    );
+    return result.matchedCount === 1;
   }
 
-  async touchLastActivity(id: string, minIntervalMs = 60_000) {
-    const now = new Date();
-    const cutoff = new Date(now.getTime() - minIntervalMs);
+  async rotateSession(
+    id: string,
+    sid: string,
+    version: number,
+    oldToken: string,
+    nextToken: string,
+    idleTimeoutMs: number,
+  ) {
+    const result = await this.userModel.updateOne(
+      {
+        _id: id,
+        sid,
+        isActive: true,
+        ...this.sessionVersionFilter(version),
+        refreshTokenDigest: this.refreshDigest(oldToken),
+        lastActivityAt: { $gt: new Date(Date.now() - idleTimeoutMs) },
+      },
+      {
+        $set: {
+          refreshTokenDigest: this.refreshDigest(nextToken),
+          lastActivityAt: new Date(),
+        },
+      },
+    );
+    return result.matchedCount === 1;
+  }
 
+  async revokeSession(id: string, sid: string) {
+    const result = await this.userModel.updateOne(
+      { _id: id, sid },
+      {
+        $unset: {
+          sid: 1,
+          refreshTokenDigest: 1,
+          refreshTokenHash: 1,
+          lastActivityAt: 1,
+        },
+      },
+    );
+    return result.matchedCount === 1;
+  }
+
+  private refreshDigest(token: string) {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  private sessionVersionFilter(version: number) {
+    return version === 0
+      ? { $or: [{ sessionVersion: 0 }, { sessionVersion: { $exists: false } }] }
+      : { sessionVersion: version };
+  }
+
+  async touchLastActivity(id: string, sid: string, minIntervalMs = 60_000) {
+    const now = new Date();
     await this.userModel.updateOne(
       {
         _id: id,
-        $or: [
-          { lastActivityAt: { $exists: false } },
-          { lastActivityAt: { $lt: cutoff } },
-        ],
+        sid,
+        lastActivityAt: { $lt: new Date(now.getTime() - minIntervalMs) },
       },
       { $set: { lastActivityAt: now } },
     );

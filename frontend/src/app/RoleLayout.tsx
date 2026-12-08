@@ -155,9 +155,9 @@ const RoleLayout = ({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setProfileDropdownOpen(false)
-    logout()
+    await logout()
     navigate('/login', { replace: true })
   }
 
