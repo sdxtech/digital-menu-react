@@ -86,7 +86,12 @@ describe('UsersService password changes', () => {
       {
         $set: { passwordHash: expect.any(String) },
         $inc: { sessionVersion: 1 },
-        $unset: { refreshTokenHash: 1, lastActivityAt: 1 },
+        $unset: {
+          refreshTokenHash: 1,
+          refreshTokenDigest: 1,
+          sid: 1,
+          lastActivityAt: 1,
+        },
       },
     );
   });

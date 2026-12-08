@@ -8,6 +8,7 @@ import { UsersService } from '../users/users.service';
 import { SitesService } from '../sites/sites.service';
 import { resolveExpiresIn } from './jwt.utils';
 import { AppRole } from './roles.constants';
+import { LoginOtpService } from './login-otp.service';
 
 const DEFAULT_IDLE_TIMEOUT_MINUTES = 8 * 60;
 
@@ -33,6 +34,7 @@ export class AuthService {
     private readonly sites: SitesService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly otp: LoginOtpService,
   ) {
     this.idleTimeoutMs = this.resolveIdleTimeoutMs(
       this.config.get<string>('AUTH_IDLE_TIMEOUT_MINUTES'),
@@ -43,21 +45,15 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(password, 12);
     const user = await this.users.create({ name, email, passwordHash });
 
-    const roles = user.roles;
-    const siteContext = await this.resolveUserSite(user);
-    const tokens = await this.issueTokens(
+    return this.otp.send(
       user.id,
-      user.name,
       user.email,
-      roles,
-      siteContext,
       user.sessionVersion ?? 0,
+      user.name,
     );
-    await this.users.setRefreshToken(user.id, tokens.refreshToken);
-    return tokens;
   }
 
-  async login(email: string, password: string) {
+  async login(email: string, password: string, deviceToken?: string) {
     const user = await this.users.findByEmail(email, true);
     if (!user) throw new UnauthorizedException('Invalid credentials');
 
@@ -68,47 +64,15 @@ export class AuthService {
     const roles = user.roles;
     this.resolveAppRole(roles);
     const siteContext = await this.resolveUserSite(user);
-    const tokens = await this.issueTokens(
-      user.id,
-      user.name,
-      user.email,
-      roles,
-      siteContext,
-      user.sessionVersion ?? 0,
-    );
-    await this.users.setRefreshToken(user.id, tokens.refreshToken);
-    return tokens;
-  }
-
-  async refresh(refreshToken: string) {
-    try {
-      const refreshSecret =
-        this.config.getOrThrow<string>('JWT_REFRESH_SECRET');
-      const payload = await this.jwt.verifyAsync<{
-        sub: string;
-        sessionVersion?: number;
-      }>(refreshToken, {
-        secret: refreshSecret,
-      });
-
-      const user = await this.users.findByIdWithRefreshToken(payload.sub);
-      if (!user || !user.isActive)
-        throw new UnauthorizedException('Invalid refresh token');
-      if ((payload.sessionVersion ?? 0) !== (user.sessionVersion ?? 0))
-        throw new UnauthorizedException('Invalid refresh token');
-      if (!user.refreshTokenHash)
-        throw new UnauthorizedException('Invalid refresh token');
-      if (this.isSessionIdle(user.lastActivityAt)) {
-        await this.users.setRefreshToken(user.id, null);
-        throw new UnauthorizedException('SESSION_IDLE_TIMEOUT');
-      }
-
-      const matches = await bcrypt.compare(refreshToken, user.refreshTokenHash);
-      if (!matches) throw new UnauthorizedException('Invalid refresh token');
-
-      const roles = user.roles;
-      this.resolveAppRole(roles);
-      const siteContext = await this.resolveUserSite(user);
+    if (
+      await this.otp.isTrustedToday(
+        user.id,
+        user.email,
+        user.sessionVersion ?? 0,
+        deviceToken,
+      )
+    ) {
+      const sid = randomUUID();
       const tokens = await this.issueTokens(
         user.id,
         user.name,
@@ -116,15 +80,137 @@ export class AuthService {
         roles,
         siteContext,
         user.sessionVersion ?? 0,
+        sid,
       );
-      await this.users.setRefreshToken(user.id, tokens.refreshToken);
+      if (
+        !(await this.users.startSession(
+          user.id,
+          user.email,
+          user.sessionVersion ?? 0,
+          sid,
+          tokens.refreshToken,
+        ))
+      )
+        throw new UnauthorizedException('Login expired');
       return tokens;
-    } catch (error) {
-      if (error instanceof UnauthorizedException) {
-        throw error;
-      }
+    }
+    return this.otp.send(
+      user.id,
+      user.email,
+      user.sessionVersion ?? 0,
+      user.name,
+    );
+  }
+
+  async resendOtp(challengeId: string) {
+    const challenge = await this.otp.read(challengeId);
+    const user = await this.users.findById(challenge.userId);
+    if (
+      !user?.isActive ||
+      user.email !== challenge.email ||
+      (user.sessionVersion ?? 0) !== challenge.version
+    ) {
+      throw new UnauthorizedException('Login expired. Please sign in again.');
+    }
+    return this.otp.send(
+      user.id,
+      user.email,
+      user.sessionVersion ?? 0,
+      user.name,
+    );
+  }
+
+  async verifyOtp(challengeId: string, code: string, deviceToken?: string) {
+    const challenge = await this.otp.read(challengeId);
+    const user = await this.users.findById(challenge.userId);
+    if (
+      !user?.isActive ||
+      user.email !== challenge.email ||
+      (user.sessionVersion ?? 0) !== challenge.version
+    ) {
+      throw new UnauthorizedException('Login expired. Please sign in again.');
+    }
+    const siteContext = await this.resolveUserSite(user);
+    this.resolveAppRole(user.roles);
+    await this.otp.consume(challengeId, challenge.userId, code);
+    const sid = randomUUID();
+    const tokens = await this.issueTokens(
+      user.id,
+      user.name,
+      user.email,
+      user.roles,
+      siteContext,
+      user.sessionVersion ?? 0,
+      sid,
+    );
+    if (
+      !(await this.users.startSession(
+        user.id,
+        user.email,
+        user.sessionVersion ?? 0,
+        sid,
+        tokens.refreshToken,
+      ))
+    )
+      throw new UnauthorizedException('Login expired');
+    const trustedDevice = await this.otp.trustUntilMidnight(
+      user.id,
+      user.email,
+      user.sessionVersion ?? 0,
+      deviceToken,
+    );
+    return { ...tokens, trustedDevice };
+  }
+
+  async refresh(refreshToken: string) {
+    let payload: {
+      sub: string;
+      sid?: string;
+      jti?: string;
+      sessionVersion?: number;
+    };
+    try {
+      payload = await this.jwt.verifyAsync(refreshToken, {
+        secret: this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
+      });
+    } catch {
       throw new UnauthorizedException('Invalid refresh token');
     }
+    if (!payload.sid || !payload.jti)
+      throw new UnauthorizedException('Invalid refresh token');
+    const user = await this.users.findByIdWithRefreshToken(payload.sub);
+    if (
+      !user?.isActive ||
+      user.sid !== payload.sid ||
+      !user.refreshTokenDigest ||
+      (user.sessionVersion ?? 0) !== (payload.sessionVersion ?? 0)
+    )
+      throw new UnauthorizedException('Invalid refresh token');
+    if (this.isSessionIdle(user.lastActivityAt)) {
+      await this.users.revokeSession(user.id, payload.sid);
+      throw new UnauthorizedException('SESSION_IDLE_TIMEOUT');
+    }
+    const tokens = await this.issueTokens(
+      user.id,
+      user.name,
+      user.email,
+      user.roles,
+      await this.resolveUserSite(user),
+      user.sessionVersion ?? 0,
+      payload.sid,
+    );
+    if (
+      !(await this.users.rotateSession(
+        user.id,
+        payload.sid,
+        user.sessionVersion ?? 0,
+        refreshToken,
+        tokens.refreshToken,
+        this.idleTimeoutMs,
+      ))
+    )
+      throw new UnauthorizedException('Invalid refresh token');
+    return tokens;
   }
 
   private resolveIdleTimeoutMs(value?: string) {
@@ -204,6 +290,7 @@ export class AuthService {
     roles: AppRole[],
     siteContext: AuthSiteContext,
     sessionVersion: number,
+    sid: string,
   ) {
     const accessExpiresIn = resolveExpiresIn(
       this.config.get<string>('JWT_ACCESS_EXPIRES_IN'),
@@ -229,11 +316,12 @@ export class AuthService {
         siteName: siteContext.siteName,
         sites: siteContext.sites,
         sessionVersion,
+        sid,
       },
       { expiresIn: accessExpiresIn },
     );
     const refreshToken = await this.jwt.signAsync(
-      { sub, jti: refreshTokenId, sessionVersion },
+      { sub, jti: refreshTokenId, sessionVersion, sid },
       { secret: refreshSecret, expiresIn: refreshExpiresIn },
     );
 

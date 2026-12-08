@@ -35,14 +35,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (
       !user ||
       !user.isActive ||
-      !user.refreshTokenHash ||
+      !payload.sid ||
+      user.sid !== payload.sid ||
+      !user.refreshTokenDigest ||
       (payload.sessionVersion ?? 0) !== (user.sessionVersion ?? 0)
     ) {
       throw new UnauthorizedException('SESSION_REVOKED');
     }
 
     if (!this.hasValidRole(payload.roles)) {
-      await this.users.setRefreshToken(user.id, null);
+      await this.users.revokeSession(user.id, payload.sid);
       throw new UnauthorizedException('User role is required');
     }
 
@@ -51,12 +53,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     if (this.isSessionIdle(user.lastActivityAt)) {
-      await this.users.setRefreshToken(user.id, null);
+      await this.users.revokeSession(user.id, payload.sid);
       throw new UnauthorizedException('SESSION_IDLE_TIMEOUT');
     }
 
     await this.users.touchLastActivity(
       user.id,
+      payload.sid,
       ACTIVITY_UPDATE_MIN_INTERVAL_MS,
     );
 

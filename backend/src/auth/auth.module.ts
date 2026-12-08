@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { PassportModule } from '@nestjs/passport';
 import { SitesModule } from '../sites/sites.module';
 import { UsersModule } from '../users/users.module';
+import { LoginOtpService } from './login-otp.service';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { resolveExpiresIn } from './jwt.utils';
@@ -37,6 +38,7 @@ import { MailModule } from '../mail/mail.module';
   controllers: [AuthController],
   providers: [
     AuthService,
+    LoginOtpService,
     JwtStrategy,
     JwtAuthGuard,
     RolesGuard,

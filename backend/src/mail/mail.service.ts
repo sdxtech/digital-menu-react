@@ -40,8 +40,13 @@ export class MailService {
       .get<string>('EMAIL_RECIPIENT_OVERRIDE')
       ?.trim();
     return {
-      to: overrideTo || input.to.trim().toLowerCase(),
-      ...(overrideTo ? { originalTo: input.to.trim().toLowerCase() } : {}),
+      to:
+        input.category === 'login-otp'
+          ? input.to.trim().toLowerCase()
+          : overrideTo || input.to.trim().toLowerCase(),
+      ...(overrideTo && input.category !== 'login-otp'
+        ? { originalTo: input.to.trim().toLowerCase() }
+        : {}),
       subject: input.subject,
       text: input.text,
       html: input.html,

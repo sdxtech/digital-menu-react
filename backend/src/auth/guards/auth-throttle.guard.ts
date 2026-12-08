@@ -46,12 +46,7 @@ export class AuthThrottleGuard implements CanActivate {
       headers?: Record<string, string | string[] | undefined>;
     }>();
 
-    const forwardedFor = request.headers?.['x-forwarded-for'];
-    const forwardedIp =
-      typeof forwardedFor === 'string'
-        ? forwardedFor.split(',')[0]?.trim()
-        : undefined;
-    const ip = forwardedIp || request.ip || 'unknown';
+    const ip = request.ip || 'unknown';
     const route = request.route?.path || request.path || 'auth';
     const key = `${route}:${ip}`;
     const bucketKey = `throttle:auth:${key}`;
