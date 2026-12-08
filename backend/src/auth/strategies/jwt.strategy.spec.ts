@@ -69,8 +69,27 @@ describe('JwtStrategy session revocation', () => {
       corporateSite: false,
       approvalSites: undefined,
     });
-    expect(users.touchLastActivity).toHaveBeenCalled();
+    expect(users.touchLastActivity).not.toHaveBeenCalled();
   });
+
+  it.each([60, 480, 720])(
+    'enforces the captured %i minute duration without extending it',
+    async (minutes) => {
+      const { strategy, users } = makeStrategy(1);
+      const user = await users.findByIdWithSessionState();
+      const timeout = minutes * 60_000;
+      users.findByIdWithSessionState.mockResolvedValue({
+        ...user,
+        sessionIdleTimeoutMs: timeout,
+        lastActivityAt: new Date(Date.now() - timeout - 1),
+      });
+      await expect(strategy.validate(payload)).rejects.toThrow(
+        'SESSION_IDLE_TIMEOUT',
+      );
+      expect(users.revokeSession).toHaveBeenCalledWith('user-1', 'session-1');
+      expect(users.touchLastActivity).not.toHaveBeenCalled();
+    },
+  );
 
   it('includes corporate and operational approval sites only for a corporate chef at an active corporate site', async () => {
     const { strategy, sites } = makeStrategy(1);

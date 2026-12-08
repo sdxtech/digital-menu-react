@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { notifySessionLogout, startIdleSession } from './idle-session'
 import {
   apiFetch,
   AUTH_TOKEN_REFRESHED_EVENT,
@@ -291,6 +292,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = useCallback(async () => {
     const token = accessToken ?? readStoredToken()
+    if (token) notifySessionLogout(token)
     clearAuthentication()
     const generation = currentAuthGeneration()
     if (!token) return
@@ -308,7 +310,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (!accessToken) return
 
     // A remembered session can refresh its access token on the next API request.
-    if (readLocalStorage(REFRESH_TOKEN_KEY)) return
+    if (readLocalStorage(REFRESH_TOKEN_KEY) || readSessionStorage(REFRESH_TOKEN_KEY)) return
 
     const expiresAt = getJwtExpirationTime(accessToken)
     if (!expiresAt) return
@@ -321,6 +323,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     const timeoutId = window.setTimeout(clearAuthentication, remainingMs)
     return () => window.clearTimeout(timeoutId)
+  }, [accessToken, clearAuthentication])
+
+  useEffect(() => {
+    if (!accessToken) return
+    return startIdleSession(accessToken, () => {
+      clearAuthentication()
+      sessionStorage.setItem('dm-logout-warning', 'Sesi berakhir karena tidak ada aktivitas di SPICES atau akses akun telah dicabut.')
+      window.dispatchEvent(new Event('dm-logout-warning'))
+    })
   }, [accessToken, clearAuthentication])
 
   const updateUser = useCallback((updates: Partial<User>) => {

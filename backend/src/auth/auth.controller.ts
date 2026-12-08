@@ -131,6 +131,58 @@ export class AuthController {
     };
   }
 
+  @Get('session')
+  @UseGuards(JwtAuthGuard)
+  async session(@Req() req: AuthenticatedRequest) {
+    const user = await this.users.findByIdWithSessionState(req.user.sub);
+    if (
+      !user?.isActive ||
+      !user.sid ||
+      user.sid !== req.user.sid ||
+      !user.lastActivityAt
+    )
+      throw new UnauthorizedException('SESSION_REVOKED');
+    const configured = Number(
+      this.config.get<string>('AUTH_IDLE_TIMEOUT_MINUTES'),
+    );
+    const timeoutMs =
+      user.sessionIdleTimeoutMs ?? (configured > 0 ? configured : 480) * 60_000;
+    return {
+      sid: user.sid,
+      timeoutMs,
+      lastActivityAt: user.lastActivityAt.getTime(),
+      serverNow: Date.now(),
+    };
+  }
+
+  @Post('activity')
+  @UseGuards(JwtAuthGuard)
+  async activity(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: { activityAt?: number },
+  ) {
+    if (
+      body.activityAt !== undefined &&
+      (!Number.isFinite(body.activityAt) || body.activityAt > Date.now() + 5000)
+    ) {
+      throw new BadRequestException('Invalid activity timestamp');
+    }
+    const state = await this.session(req);
+    const user = await this.users.recordActivity(
+      req.user.sub,
+      state.sid,
+      state.timeoutMs,
+      body.activityAt,
+    );
+    if (!user?.lastActivityAt)
+      throw new UnauthorizedException('SESSION_IDLE_TIMEOUT');
+    return {
+      ...state,
+      lastActivityAt: user.lastActivityAt.getTime(),
+      serverNow: Date.now(),
+    };
+  }
+
   @Post('logout')
   @UseGuards(JwtAuthGuard)
   async logout(

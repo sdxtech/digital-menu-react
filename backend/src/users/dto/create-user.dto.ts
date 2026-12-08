@@ -1,4 +1,6 @@
 import {
+  IsBoolean,
+  ValidateIf,
   IsArray,
   IsEmail,
   IsOptional,
@@ -7,6 +9,10 @@ import {
 } from 'class-validator';
 
 export class CreateUserDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  otpRequired?: boolean;
+
   @IsString()
   name: string;
 

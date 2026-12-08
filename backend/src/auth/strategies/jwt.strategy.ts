@@ -8,7 +8,6 @@ import { AppRole } from '../roles.constants';
 import { SitesService } from '../../sites/sites.service';
 
 const DEFAULT_IDLE_TIMEOUT_MINUTES = 8 * 60;
-const ACTIVITY_UPDATE_MIN_INTERVAL_MS = 60_000;
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -52,16 +51,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('SITE_REQUIRED');
     }
 
-    if (this.isSessionIdle(user.lastActivityAt)) {
+    if (this.isSessionIdle(user.lastActivityAt, user.sessionIdleTimeoutMs)) {
       await this.users.revokeSession(user.id, payload.sid);
       throw new UnauthorizedException('SESSION_IDLE_TIMEOUT');
     }
-
-    await this.users.touchLastActivity(
-      user.id,
-      payload.sid,
-      ACTIVITY_UPDATE_MIN_INTERVAL_MS,
-    );
 
     // Corporate permissions follow current database settings, never token claims.
     const scopedPayload = {
@@ -103,9 +96,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     return Math.floor(parsed) * 60 * 1000;
   }
 
-  private isSessionIdle(lastActivityAt?: Date) {
+  private isSessionIdle(lastActivityAt?: Date, timeoutMs = this.idleTimeoutMs) {
     if (!lastActivityAt) return false;
-    return Date.now() - lastActivityAt.getTime() > this.idleTimeoutMs;
+    return Date.now() - lastActivityAt.getTime() >= timeoutMs;
   }
 
   private hasValidRole(roles?: AppRole[]) {
