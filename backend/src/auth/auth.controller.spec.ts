@@ -141,7 +141,7 @@ describe('AuthController daily OTP trust', () => {
         httpOnly: true,
         secure: true,
         sameSite: 'lax',
-        path: '/auth',
+        path: '/',
         expires: new Date(expiresAt),
       },
     );

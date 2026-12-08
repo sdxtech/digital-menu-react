@@ -104,7 +104,7 @@ export class AuthController {
       httpOnly: true,
       secure: this.config.get<string>('NODE_ENV') === 'production',
       sameSite: 'lax',
-      path: '/auth',
+      path: '/',
       expires: new Date(trustedDevice.expiresAt),
     });
     return tokens;
