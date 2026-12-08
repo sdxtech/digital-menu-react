@@ -17,6 +17,8 @@ type SuperadminUserApi = {
   siteCode?: string
   site?: SiteOption
   isActive?: boolean
+  otpRequired?: boolean
+  idleTimeoutMinutes?: number
   createdAt?: string
 }
 
@@ -38,6 +40,8 @@ type SuperadminUser = {
   siteCode?: string
   site?: SiteOption
   isActive: boolean
+  otpRequired?: boolean
+  idleTimeoutMinutes?: number
   createdAt: string
 }
 
@@ -76,7 +80,7 @@ const SuperadminUsersPage = () => {
   const [filterOpen, setFilterOpen] = useState(false)
   const filterRef = useRef<HTMLDivElement | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [editForm, setEditForm] = useState({ name: '', email: '', siteIds: [] as string[] })
+  const [editForm, setEditForm] = useState({ name: '', email: '', siteIds: [] as string[], idleMinutes: '', isActive: true, otpRequired: true })
   const [editError, setEditError] = useState('')
   const [editSiteSearch, setEditSiteSearch] = useState('')
   const [saving, setSaving] = useState(false)
@@ -96,6 +100,7 @@ const SuperadminUsersPage = () => {
     password: '',
     role: 'chef',
     siteIds: [] as string[],
+    otpRequired: true,
   })
   const [createError, setCreateError] = useState('')
 
@@ -141,6 +146,8 @@ const SuperadminUsersPage = () => {
           siteCode: item.siteCode,
           site: item.site,
           isActive: item.isActive ?? true,
+          idleTimeoutMinutes: item.idleTimeoutMinutes,
+          otpRequired: item.otpRequired ?? true,
           createdAt: item.createdAt ?? '',
         }))
 
@@ -246,6 +253,9 @@ const SuperadminUsersPage = () => {
       name: target.name,
       email: target.email,
       siteIds: assignedSiteIds,
+      idleMinutes: target.idleTimeoutMinutes?.toString() ?? '',
+      isActive: target.isActive,
+      otpRequired: target.otpRequired ?? true,
     })
     setEditError('')
     setMessage('')
@@ -253,7 +263,7 @@ const SuperadminUsersPage = () => {
 
   const cancelEdit = () => {
     setEditingId(null)
-    setEditForm({ name: '', email: '', siteIds: [] })
+    setEditForm({ name: '', email: '', siteIds: [], idleMinutes: '', isActive: true, otpRequired: true })
     setEditError('')
   }
 
@@ -279,6 +289,11 @@ const SuperadminUsersPage = () => {
       return
     }
 
+    if (editForm.idleMinutes && (!Number.isSafeInteger(Number(editForm.idleMinutes)) || Number(editForm.idleMinutes) < 1)) {
+      setEditError('Enter a positive whole number of minutes.')
+      return
+    }
+    if (target?.isActive && !editForm.isActive && !window.confirm('Deactivate this account and revoke its session?')) return
     setSaving(true)
     try {
       await apiFetch(
@@ -286,6 +301,9 @@ const SuperadminUsersPage = () => {
         {
           method: 'PATCH',
           body: JSON.stringify({
+            otpRequired: editForm.otpRequired,
+            isActive: editForm.isActive,
+            idleTimeoutMinutes: editForm.idleMinutes ? Number(editForm.idleMinutes) : null,
             name: nextName,
             email: nextEmail,
             siteId: selectedSites[0]?.id ?? '',
@@ -428,6 +446,7 @@ const SuperadminUsersPage = () => {
       password: '',
       role: 'chef',
       siteIds: [],
+      otpRequired: true,
     })
     setCreateOpen(true)
   }
@@ -473,6 +492,7 @@ const SuperadminUsersPage = () => {
             name,
             email,
             password,
+            otpRequired: createForm.otpRequired,
             roles: role ? [role] : undefined,
             siteId: selectedSites[0]?.id,
             sites: selectedSites.map((site) => site.code),
@@ -592,6 +612,22 @@ const SuperadminUsersPage = () => {
                   <fieldset disabled={saving} className="space-y-4">
                     {editingId ? (
                       <>
+                        <div className="text-sm font-medium text-foreground">
+                          <label className="block mb-2">
+                            <input type="checkbox" checked={editForm.isActive} onChange={(event) => setEditForm((prev) => ({ ...prev, isActive: event.target.checked }))} /> Active account
+                          </label>
+                          <label className="block my-2">
+                            <input type="checkbox" checked={editForm.otpRequired} onChange={(event) => setEditForm((prev) => ({ ...prev, otpRequired: event.target.checked }))} /> Require OTP verification
+                          </label>
+                          <p className="text-xs mb-2">OTP is verified once per day for each browser. Turning this off allows password-only login. Changing this setting signs the user out.</p>
+                          <label htmlFor="idle-duration-mode">Session duration</label>
+                          <select id="idle-duration-mode" className="block w-full border rounded px-3 py-2 my-2" value={editForm.idleMinutes === '' ? 'default' : 'custom'} onChange={(event) => setEditForm((prev) => ({ ...prev, idleMinutes: event.target.value === 'default' ? '' : '480' }))}>
+                            <option value="default">Follow default (8 hours)</option>
+                            <option value="custom">Custom duration</option>
+                          </select>
+                          {editForm.idleMinutes !== '' && <input aria-label="Session duration in minutes" type="number" min="1" step="1" value={editForm.idleMinutes} onChange={(event) => setEditForm((prev) => ({ ...prev, idleMinutes: event.target.value || '1' }))} className="block w-full border rounded px-3 py-2" />}
+                          <span className="block text-xs my-2">Minutes since last activity in SPICES. Changes apply at next login.</span>
+                        </div>
                         <label className="block text-sm font-medium text-foreground">
                           Name
                           <input
@@ -769,6 +805,9 @@ const SuperadminUsersPage = () => {
                       className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-2 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
                     />
                   </div>
+                  <label className="block text-sm font-medium text-foreground">
+                    <input type="checkbox" checked={createForm.otpRequired} onChange={(event) => setCreateForm((prev) => ({ ...prev, otpRequired: event.target.checked }))} /> Require OTP verification
+                  </label>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
                       <label className="text-sm font-medium text-foreground">
@@ -1123,7 +1162,7 @@ const SuperadminUsersPage = () => {
                       </td>
                       <td className="px-5 py-4">{formatUserSite(item)}</td>
                       <td className="px-5 py-4">
-                        {item.isActive ? 'Active' : 'Disabled'}
+                        {item.isActive ? 'Active' : 'Disabled'} | OTP {item.otpRequired === false ? 'Off' : 'On'} | {item.idleTimeoutMinutes ? `${item.idleTimeoutMinutes} min` : 'Default (480 min)'}
                       </td>
                       <td className="px-5 py-4">
                           <div className="flex flex-wrap items-center gap-2">

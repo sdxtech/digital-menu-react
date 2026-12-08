@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Types } from 'mongoose'; // 🌟 FIXED: Added missing Types module import to resolve errors
+import { HydratedDocument, Types } from 'mongoose'; // ðŸŒŸ FIXED: Added missing Types module import to resolve errors
 import { AppRole } from '../../auth/roles.constants';
 
 export type UserDocument = HydratedDocument<User>;
@@ -33,10 +33,16 @@ export class User {
   @Prop({ select: false })
   lastActivityAt?: Date;
 
+  @Prop({ type: Number })
+  idleTimeoutMinutes?: number;
+
+  @Prop({ type: Number, select: false })
+  sessionIdleTimeoutMs?: number;
+
   @Prop({ default: 0 })
   sessionVersion: number;
 
-  // 🌟 NEW FIELD: Allows Mongoose to persist your secure recovery tokens safely
+  // ðŸŒŸ NEW FIELD: Allows Mongoose to persist your secure recovery tokens safely
   @Prop({ type: String, select: false, index: true })
   resetTokenHash?: string;
 
@@ -62,6 +68,9 @@ export class User {
 
   @Prop({ type: Types.ObjectId, ref: 'Site', index: true })
   siteId?: Types.ObjectId;
+
+  @Prop({ type: Boolean, default: true })
+  otpRequired: boolean;
 
   @Prop({ default: true })
   isActive: boolean;

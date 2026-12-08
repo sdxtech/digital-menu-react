@@ -254,6 +254,7 @@ describe('AuthService', () => {
       expect.any(Number),
       expect.any(String),
       'refresh-token',
+      28800000,
     );
   });
 
@@ -372,7 +373,7 @@ describe('AuthService', () => {
         siteId: undefined,
         siteName: undefined,
       }),
-      { expiresIn: '8h' },
+      { expiresIn: 14400 },
     );
     expect(users.startSession).toHaveBeenCalledWith(
       'admin-1',
@@ -380,6 +381,7 @@ describe('AuthService', () => {
       expect.any(Number),
       expect.any(String),
       'refresh-token',
+      28800000,
     );
   });
 
@@ -431,7 +433,7 @@ describe('AuthService', () => {
         siteId: undefined,
         siteName: undefined,
       }),
-      { expiresIn: '8h' },
+      { expiresIn: 14400 },
     );
   });
   it('logs in without sending an email when this browser is trusted today', async () => {
@@ -487,6 +489,7 @@ describe('AuthService', () => {
       expect.any(Number),
       expect.any(String),
       'refresh-token',
+      28800000,
     );
   });
 
@@ -547,4 +550,59 @@ describe('AuthService', () => {
     expect(jwt.signAsync).not.toHaveBeenCalled();
     expect(localOtp.send).toHaveBeenCalledTimes(1);
   });
+  it.each([undefined, true, false])(
+    'uses per-user OTP policy %s on password login',
+    async (otpRequired) => {
+      const users = makeUsers();
+      const jwt = makeJwt();
+      const localOtp = {
+        ...otp,
+        isTrustedToday: jest.fn().mockResolvedValue(false),
+        send: jest.fn().mockResolvedValue({ challengeId: 'challenge' }),
+      };
+      const service = new AuthService(
+        users as never,
+        makeSites() as never,
+        jwt as never,
+        makeConfig() as never,
+        localOtp as never,
+      );
+      const user = {
+        id: 'user-1',
+        name: 'Chef',
+        email: 'chef@corp.test',
+        passwordHash: await bcrypt.hash('secret-pass', 4),
+        isActive: true,
+        roles: [AppRole.Chef],
+        sites: ['SITE-001'],
+        otpRequired,
+      };
+      users.findByEmail.mockResolvedValue(user);
+      jwt.signAsync
+        .mockResolvedValueOnce('access')
+        .mockResolvedValueOnce('refresh');
+      const result = await service.login(user.email, 'secret-pass');
+      if (otpRequired === false) {
+        expect(result).toEqual({
+          accessToken: 'access',
+          refreshToken: 'refresh',
+        });
+        expect(localOtp.isTrustedToday).not.toHaveBeenCalled();
+        expect(localOtp.send).not.toHaveBeenCalled();
+        expect(users.startSession).toHaveBeenCalled();
+      } else {
+        expect(result).toEqual({ challengeId: 'challenge' });
+        expect(localOtp.send).toHaveBeenCalled();
+        expect(users.startSession).not.toHaveBeenCalled();
+      }
+
+      await expect(service.login(user.email, 'wrong-password')).rejects.toThrow(
+        'Invalid credentials',
+      );
+      user.isActive = false;
+      await expect(service.login(user.email, 'secret-pass')).rejects.toThrow(
+        'User disabled',
+      );
+    },
+  );
 });

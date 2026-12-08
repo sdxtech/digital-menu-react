@@ -96,3 +96,94 @@ describe('UsersService password changes', () => {
     );
   });
 });
+
+describe('UsersService account controls', () => {
+  const setup = () => {
+    const user = {
+      id: 'user-1',
+      isActive: true,
+      idleTimeoutMinutes: 60 as number | undefined,
+      save: jest.fn().mockResolvedValue(undefined),
+      toObject() {
+        return {
+          id: this.id,
+          isActive: this.isActive,
+          idleTimeoutMinutes: this.idleTimeoutMinutes,
+        };
+      },
+    };
+    const model = {
+      findById: jest.fn().mockResolvedValue(user),
+      updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }),
+    };
+    const sites = {
+      findSummariesByIds: jest.fn().mockResolvedValue(new Map()),
+      findSummariesByCodes: jest.fn().mockResolvedValue(new Map()),
+    };
+    return {
+      user,
+      model,
+      service: new UsersService(model as never, sites as never),
+    };
+  };
+
+  it('deactivates and invalidates sessions and OTP versions atomically', async () => {
+    const { service, model } = setup();
+    await service.updateById('user-1', { isActive: false });
+    expect(model.updateOne).toHaveBeenCalledWith(
+      { _id: 'user-1' },
+      {
+        $set: { isActive: false },
+        $inc: { sessionVersion: 1 },
+        $unset: {
+          sid: 1,
+          refreshTokenDigest: 1,
+          refreshTokenHash: 1,
+          lastActivityAt: 1,
+        },
+      },
+    );
+  });
+
+  it('clears the custom timeout without changing a running session', async () => {
+    const { service, model, user } = setup();
+    await service.updateById('user-1', { idleTimeoutMinutes: null });
+    expect(user.idleTimeoutMinutes).toBeUndefined();
+    expect(model.updateOne).not.toHaveBeenCalled();
+  });
+
+  it('reactivates without restoring tokens', async () => {
+    const { service, model } = setup();
+    await service.updateById('user-1', { isActive: true });
+    expect(model.updateOne).toHaveBeenCalledWith(
+      { _id: 'user-1' },
+      { $set: { isActive: true } },
+    );
+  });
+  it('updates OTP policy and revokes tokens and trusted-device versions together', async () => {
+    const { service, model } = setup();
+    await service.updateById('user-1', { otpRequired: false });
+    expect(model.updateOne).toHaveBeenCalledWith(
+      { _id: 'user-1' },
+      {
+        $set: { otpRequired: false },
+        $inc: { sessionVersion: 1 },
+        $unset: {
+          sid: 1,
+          refreshTokenDigest: 1,
+          refreshTokenHash: 1,
+          lastActivityAt: 1,
+        },
+      },
+    );
+  });
+
+  it('keeps existing sessions when saving an unchanged default OTP policy', async () => {
+    const { service, model } = setup();
+    await service.updateById('user-1', { otpRequired: true });
+    expect(model.updateOne).toHaveBeenCalledWith(
+      { _id: 'user-1' },
+      { $set: { otpRequired: true } },
+    );
+  });
+});
