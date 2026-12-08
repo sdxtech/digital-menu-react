@@ -202,6 +202,13 @@ export const getRecordStatusLabel = (status: RecordStatus) => {
   return getStoreRequestStatusLabel(status)
 }
 
+const getBatchStatusColor = (status: string) => {
+  if (status.startsWith('Waiting for ')) return 'bg-yellow-100 text-yellow-800'
+  if (status === 'Cancelled' || status.startsWith('Returned to ')) return 'bg-red-100 text-red-800'
+  if (status === 'Completed') return 'bg-green-100 text-green-800'
+  return 'bg-primary-soft text-primary'
+}
+
 const formatPrice = (value?: number, digits = 0) => {
   if (value === undefined || value === null || !Number.isFinite(value)) {
     return '-'
@@ -1048,6 +1055,9 @@ const UnitManagerMenuProductionRecordsPage = ({
                             ? handledBy.join(', ')
                             : '-'
                     const items = group.items
+                    const batchStatus = items.some((item) => item.salesRejectionReason)
+                      ? 'Returned to Admin Sales'
+                      : getRecordStatusLabel(recordStatus)
                     const hasApproved = items.some(
                       (item) => item.approvalStatus === 'approved',
                     )
@@ -1154,7 +1164,11 @@ const UnitManagerMenuProductionRecordsPage = ({
                       <td className="px-5 py-4 font-bold text-black">{group.items[0]?.clientName ?? '-'}</td>
                       <td className="px-5 py-4">{getUmBatchStatus(group.items) ? getApprovalStatusLabel(getUmBatchStatus(group.items)!) : '-'}</td>
                       {showFinanceStatus ? <td className="px-5 py-4">{getFinanceBatchStatus(group.items) ? getApprovalStatusLabel(getFinanceBatchStatus(group.items)!) : '-'}</td> : null}
-                      <td className="px-5 py-4">{group.items.some((item) => item.salesRejectionReason) ? 'Returned to Admin Sales' : getRecordStatusLabel(recordStatus)}</td>
+                      <td className="px-5 py-4">
+                        <span className={`inline-block rounded-md px-2 py-1 text-xs font-semibold ${getBatchStatusColor(batchStatus)}`}>
+                          {batchStatus}
+                        </span>
+                      </td>
                           <td className="px-5 py-4">
                             <div className="flex flex-wrap gap-2">
                               <button
@@ -1215,7 +1229,7 @@ const UnitManagerMenuProductionRecordsPage = ({
                                   admin={firstMenu?.salesInputBy}
                                   reviewedBy={reviewedByLabel}
                                   storekeeper={storekeeperLabel}
-                                  batchStatus={items.some((item) => item.salesRejectionReason) ? 'Returned to Admin Sales' : getRecordStatusLabel(recordStatus)}
+                                  batchStatus={batchStatus}
                                   productionDate={group.date}
                                   client={firstMenu?.clientName}
                                   totalMenu={items.length}
