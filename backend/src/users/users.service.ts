@@ -13,6 +13,7 @@ import { SiteSummary, SitesService } from '../sites/sites.service';
 import { User, UserDocument } from './schemas/user.schema';
 
 type CreateUserInput = {
+  otpRequired?: boolean;
   name: string;
   email: string;
   passwordHash: string;
@@ -23,6 +24,9 @@ type CreateUserInput = {
 };
 
 type UpdateUserInput = {
+  otpRequired?: boolean;
+  isActive?: boolean;
+  idleTimeoutMinutes?: number | null;
   name?: string;
   email?: string;
   sites?: string[];
@@ -83,7 +87,7 @@ export class UsersService {
     return this.userModel.findById(id);
   }
 
-  // 🌟 NEW METHOD: Finds a user by their active password recovery token
+  // ðŸŒŸ NEW METHOD: Finds a user by their active password recovery token
   async setPasswordResetToken(
     userId: string,
     tokenHash: string,
@@ -119,13 +123,13 @@ export class UsersService {
   async findByIdWithRefreshToken(id: string) {
     return this.userModel
       .findById(id)
-      .select('+refreshTokenDigest +sid +lastActivityAt');
+      .select('+refreshTokenDigest +sid +lastActivityAt +sessionIdleTimeoutMs');
   }
 
   async findByIdWithSessionState(id: string) {
     return this.userModel
       .findById(id)
-      .select('+refreshTokenDigest +sid +lastActivityAt');
+      .select('+refreshTokenDigest +sid +lastActivityAt +sessionIdleTimeoutMs');
   }
 
   async findNamesByIds(ids: string[]) {
@@ -307,7 +311,15 @@ export class UsersService {
     const hasSitesUpdate = input.sites !== undefined;
     const hasSiteIdUpdate = input.siteId !== undefined;
 
-    if (!nextName && !nextEmail && !hasSitesUpdate && !hasSiteIdUpdate) {
+    if (
+      !nextName &&
+      !nextEmail &&
+      !hasSitesUpdate &&
+      !hasSiteIdUpdate &&
+      input.idleTimeoutMinutes === undefined &&
+      input.isActive === undefined &&
+      input.otpRequired === undefined
+    ) {
       throw new BadRequestException('No changes provided');
     }
 
@@ -328,7 +340,42 @@ export class UsersService {
       user.siteId = siteAssignment.siteId;
     }
 
+    if (input.idleTimeoutMinutes !== undefined) {
+      user.idleTimeoutMinutes = input.idleTimeoutMinutes ?? undefined;
+    }
     await user.save();
+    if (input.isActive !== undefined || input.otpRequired !== undefined) {
+      const otpChanged =
+        input.otpRequired !== undefined &&
+        input.otpRequired !== (user.otpRequired ?? true);
+      const revoke = input.isActive === false || otpChanged;
+      await this.userModel.updateOne(
+        { _id: id },
+        {
+          $set: {
+            ...(input.isActive !== undefined
+              ? { isActive: input.isActive }
+              : {}),
+            ...(input.otpRequired !== undefined
+              ? { otpRequired: input.otpRequired }
+              : {}),
+          },
+          ...(revoke
+            ? {
+                $inc: { sessionVersion: 1 },
+                $unset: {
+                  sid: 1,
+                  refreshTokenDigest: 1,
+                  refreshTokenHash: 1,
+                  lastActivityAt: 1,
+                },
+              }
+            : {}),
+        },
+      );
+      if (input.isActive !== undefined) user.isActive = input.isActive;
+      if (input.otpRequired !== undefined) user.otpRequired = input.otpRequired;
+    }
     const record = user.toObject() as unknown as UserRecord;
     return this.withSiteSummary(record, await this.buildSiteLookup([record]));
   }
@@ -403,12 +450,14 @@ export class UsersService {
     version: number,
     sid: string,
     refreshToken: string,
+    sessionIdleTimeoutMs = 480 * 60_000,
   ) {
     const result = await this.userModel.updateOne(
       { _id: id, email, isActive: true, ...this.sessionVersionFilter(version) },
       {
         $set: {
           sid,
+          sessionIdleTimeoutMs,
           refreshTokenDigest: this.refreshDigest(refreshToken),
           lastActivityAt: new Date(),
         },
@@ -438,7 +487,6 @@ export class UsersService {
       {
         $set: {
           refreshTokenDigest: this.refreshDigest(nextToken),
-          lastActivityAt: new Date(),
         },
       },
     );
@@ -468,6 +516,28 @@ export class UsersService {
     return version === 0
       ? { $or: [{ sessionVersion: 0 }, { sessionVersion: { $exists: false } }] }
       : { sessionVersion: version };
+  }
+
+  async recordActivity(
+    id: string,
+    sid: string,
+    timeoutMs: number,
+    activityAt?: number,
+  ) {
+    const now = Date.now();
+    const timestamp = new Date(Math.min(now, activityAt ?? now));
+    return this.userModel
+      .findOneAndUpdate(
+        {
+          _id: id,
+          sid,
+          isActive: true,
+          lastActivityAt: { $gt: new Date(now - timeoutMs) },
+        },
+        { $max: { lastActivityAt: timestamp } },
+        { new: true },
+      )
+      .select('+lastActivityAt');
   }
 
   async touchLastActivity(id: string, sid: string, minIntervalMs = 60_000) {

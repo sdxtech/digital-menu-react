@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -18,6 +19,7 @@ import { extname } from 'path';
 import type { Request } from 'express';
 import ExcelJS from 'exceljs';
 import * as bcrypt from 'bcrypt';
+import type { AuthenticatedRequest } from '../auth/types/authenticated-request.type';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -72,8 +74,21 @@ export class SuperadminUsersController {
 
   @Patch(':id')
   @Roles(AppRole.Superadmin)
-  update(@Param('id') id: string, @Body() dto: UpdateUserDto) {
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateUserDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    if (
+      dto.isActive === false &&
+      id.toLowerCase() === req.user.sub.toLowerCase()
+    ) {
+      throw new BadRequestException('You cannot deactivate your own account');
+    }
     return this.users.updateById(id, {
+      otpRequired: dto.otpRequired,
+      isActive: dto.isActive,
+      idleTimeoutMinutes: dto.idleTimeoutMinutes,
       name: dto.name,
       email: dto.email,
       sites: dto.sites,
@@ -144,6 +159,7 @@ export class SuperadminUsersController {
 
     const passwordHash = await bcrypt.hash(password, 12);
     const created = await this.users.create({
+      otpRequired: dto.otpRequired,
       name: dto.name.trim(),
       email: dto.email.trim(),
       passwordHash,
@@ -160,6 +176,7 @@ export class SuperadminUsersController {
       sites: created.sites ?? [],
       siteId: created.siteId ? String(created.siteId) : undefined,
       isActive: created.isActive,
+      otpRequired: created.otpRequired ?? true,
     };
   }
 

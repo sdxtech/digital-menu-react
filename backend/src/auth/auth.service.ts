@@ -6,7 +6,7 @@ import { randomUUID } from 'crypto';
 import type { Types } from 'mongoose';
 import { UsersService } from '../users/users.service';
 import { SitesService } from '../sites/sites.service';
-import { resolveExpiresIn } from './jwt.utils';
+import { expiresInToMs, resolveExpiresIn } from './jwt.utils';
 import { AppRole } from './roles.constants';
 import { LoginOtpService } from './login-otp.service';
 
@@ -65,12 +65,13 @@ export class AuthService {
     this.resolveAppRole(roles);
     const siteContext = await this.resolveUserSite(user);
     if (
-      await this.otp.isTrustedToday(
+      user.otpRequired === false ||
+      (await this.otp.isTrustedToday(
         user.id,
         user.email,
         user.sessionVersion ?? 0,
         deviceToken,
-      )
+      ))
     ) {
       const sid = randomUUID();
       const tokens = await this.issueTokens(
@@ -81,6 +82,7 @@ export class AuthService {
         siteContext,
         user.sessionVersion ?? 0,
         sid,
+        (user.idleTimeoutMinutes ?? this.idleTimeoutMs / 60_000) * 60_000,
       );
       if (
         !(await this.users.startSession(
@@ -89,6 +91,7 @@ export class AuthService {
           user.sessionVersion ?? 0,
           sid,
           tokens.refreshToken,
+          (user.idleTimeoutMinutes ?? this.idleTimeoutMs / 60_000) * 60_000,
         ))
       )
         throw new UnauthorizedException('Login expired');
@@ -142,6 +145,7 @@ export class AuthService {
       siteContext,
       user.sessionVersion ?? 0,
       sid,
+      (user.idleTimeoutMinutes ?? this.idleTimeoutMs / 60_000) * 60_000,
     );
     if (
       !(await this.users.startSession(
@@ -150,6 +154,7 @@ export class AuthService {
         user.sessionVersion ?? 0,
         sid,
         tokens.refreshToken,
+        (user.idleTimeoutMinutes ?? this.idleTimeoutMs / 60_000) * 60_000,
       ))
     )
       throw new UnauthorizedException('Login expired');
@@ -186,7 +191,7 @@ export class AuthService {
       (user.sessionVersion ?? 0) !== (payload.sessionVersion ?? 0)
     )
       throw new UnauthorizedException('Invalid refresh token');
-    if (this.isSessionIdle(user.lastActivityAt)) {
+    if (this.isSessionIdle(user.lastActivityAt, user.sessionIdleTimeoutMs)) {
       await this.users.revokeSession(user.id, payload.sid);
       throw new UnauthorizedException('SESSION_IDLE_TIMEOUT');
     }
@@ -198,6 +203,7 @@ export class AuthService {
       await this.resolveUserSite(user),
       user.sessionVersion ?? 0,
       payload.sid,
+      user.sessionIdleTimeoutMs ?? this.idleTimeoutMs,
     );
     if (
       !(await this.users.rotateSession(
@@ -206,7 +212,7 @@ export class AuthService {
         user.sessionVersion ?? 0,
         refreshToken,
         tokens.refreshToken,
-        this.idleTimeoutMs,
+        user.sessionIdleTimeoutMs ?? this.idleTimeoutMs,
       ))
     )
       throw new UnauthorizedException('Invalid refresh token');
@@ -221,9 +227,9 @@ export class AuthService {
     return Math.floor(parsed) * 60 * 1000;
   }
 
-  private isSessionIdle(lastActivityAt?: Date) {
+  private isSessionIdle(lastActivityAt?: Date, timeoutMs = this.idleTimeoutMs) {
     if (!lastActivityAt) return false;
-    return Date.now() - lastActivityAt.getTime() > this.idleTimeoutMs;
+    return Date.now() - lastActivityAt.getTime() >= timeoutMs;
   }
 
   private resolveAppRole(roles: AppRole[] = []) {
@@ -291,15 +297,22 @@ export class AuthService {
     siteContext: AuthSiteContext,
     sessionVersion: number,
     sid: string,
+    idleTimeoutMs = this.idleTimeoutMs,
   ) {
-    const accessExpiresIn = resolveExpiresIn(
+    const configuredAccessExpiresIn = resolveExpiresIn(
       this.config.get<string>('JWT_ACCESS_EXPIRES_IN'),
       '8h',
     );
-    const refreshExpiresIn = resolveExpiresIn(
-      this.config.get<string>('JWT_REFRESH_EXPIRES_IN'),
-      '8h',
+    const accessExpiresIn = Math.max(
+      1,
+      Math.floor(
+        Math.min(
+          expiresInToMs(configuredAccessExpiresIn, 8 * 60 * 60_000),
+          idleTimeoutMs / 2,
+        ) / 1000,
+      ),
     );
+    const refreshExpiresIn = Math.ceil(idleTimeoutMs / 1000) + 120;
     const refreshSecret = this.config.getOrThrow<string>('JWT_REFRESH_SECRET');
     const appRole = this.resolveAppRole(roles);
     const refreshTokenId = randomUUID();
