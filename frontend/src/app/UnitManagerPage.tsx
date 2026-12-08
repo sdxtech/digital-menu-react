@@ -210,9 +210,15 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
   const [recipeRejectSubmitting, setRecipeRejectSubmitting] = useState(false)
   const [menuRejectTarget, setMenuRejectTarget] =
     useState<StoreRequestMenu | null>(null)
+  const [bulkRejectTargets, setBulkRejectTargets] = useState<StoreRequestMenu[]>([])
   const [menuRejectReason, setMenuRejectReason] = useState('')
   const [menuRejectError, setMenuRejectError] = useState('')
   const [menuRejectSubmitting, setMenuRejectSubmitting] = useState(false)
+  const [approvingMenuId, setApprovingMenuId] = useState<string | null>(null)
+  const [menuApprovalError, setMenuApprovalError] = useState<{ id: string; message: string } | null>(null)
+  const [selectedMenuIds, setSelectedMenuIds] = useState<string[]>([])
+  const [bulkApproving, setBulkApproving] = useState(false)
+  const [bulkApprovalError, setBulkApprovalError] = useState<{ groupKey: string; message: string } | null>(null)
   const [expandedRecipeKeys, setExpandedRecipeKeys] = useState<string[]>([])
   const [expandedGroups, setExpandedGroups] = useState<string[]>([])
   const [recipePage, setRecipePage] = useState(1)
@@ -283,6 +289,9 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
         setMenuProductionGroups(sortedGroups)
         setMenuProductionTotal(menusData.total)
         setMenuProductionClients(menusData.clients)
+        setSelectedMenuIds((current) => current.filter((id) =>
+          sortedGroups.some((group) => group.items.some((item) =>
+            item.id === id && item.approvalStatus === 'pending'))))
       }
     } catch (error) {
       if (requestId !== approvalRequestId.current || signal?.aborted) return
@@ -438,7 +447,18 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
   const openMenuRejectModal = (menu: StoreRequestMenu) => {
     setActionError('')
     setActionMessage('')
+    setMenuApprovalError(null)
     setMenuRejectTarget(menu)
+    setBulkRejectTargets([])
+    setMenuRejectReason('')
+    setMenuRejectError('')
+  }
+
+  const openBulkMenuRejectModal = (menus: StoreRequestMenu[]) => {
+    setActionError('')
+    setActionMessage('')
+    setMenuRejectTarget(null)
+    setBulkRejectTargets(menus)
     setMenuRejectReason('')
     setMenuRejectError('')
   }
@@ -446,6 +466,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
   const closeMenuRejectModal = () => {
     if (menuRejectSubmitting) return
     setMenuRejectTarget(null)
+    setBulkRejectTargets([])
     setMenuRejectReason('')
     setMenuRejectError('')
   }
@@ -491,6 +512,9 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
       return
     }
 
+    if (approvingMenuId || bulkApproving || menuRejectSubmitting) return
+    setApprovingMenuId(id)
+    setMenuApprovalError(null)
     setActionError('')
     setActionMessage('')
 
@@ -498,17 +522,99 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
       await approveMenuProduction(id)
       await clearApprovalNotification('MENU_PRODUCTION_APPROVAL_REQUESTS')
       setActionMessage(`${menu.menuName} approved.`)
-      fetchPending().catch(() => null)
+      setSelectedMenuIds((current) => current.filter((selectedId) => selectedId !== id))
+      await fetchPending()
     } catch (error) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : 'Failed to approve menu production.',
-      )
+      const message = error instanceof Error
+        ? error.message
+        : 'Failed to approve menu production.'
+      setActionError(message)
+      setMenuApprovalError({ id, message })
+    } finally {
+      setApprovingMenuId(null)
+    }
+  }
+
+  const handleSelectedMenuApproval = async (groupKey: string, menus: StoreRequestMenu[]) => {
+    if (!menus.length || bulkApproving || approvingMenuId || menuRejectSubmitting) return
+    setBulkApproving(true)
+    setBulkApprovalError(null)
+    setActionError('')
+    setActionMessage('')
+    try {
+      const approvedIds: string[] = []
+      let firstFailure = ''
+      for (const menu of menus) {
+        try {
+          await approveMenuProduction(menu.id)
+          approvedIds.push(menu.id)
+        } catch (error) {
+          if (!firstFailure) firstFailure = error instanceof Error ? error.message : 'Approval failed.'
+        }
+      }
+      if (approvedIds.length) {
+        setSelectedMenuIds((current) => current.filter((id) => !approvedIds.includes(id)))
+        setActionMessage(`${approvedIds.length} selected menu(s) approved.`)
+      }
+      await fetchPending()
+      if (approvedIds.length) await clearApprovalNotification('MENU_PRODUCTION_APPROVAL_REQUESTS')
+      if (firstFailure) {
+        setBulkApprovalError({ groupKey, message: `${menus.length - approvedIds.length} menu(s) failed: ${firstFailure}` })
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to refresh approvals.'
+      setBulkApprovalError({ groupKey, message })
+      setActionError(message)
+    } finally {
+      setBulkApproving(false)
     }
   }
 
   const handleRejectMenuProduction = async () => {
+    if (bulkRejectTargets.length) {
+      const reason = menuRejectReason.trim()
+      if (!reason) {
+        setMenuRejectError('Rejection reason is required.')
+        return
+      }
+      setMenuRejectSubmitting(true)
+      setMenuRejectError('')
+      setActionError('')
+      setActionMessage('')
+      try {
+        const rejectedIds: string[] = []
+        const failedTargets: StoreRequestMenu[] = []
+        let firstFailure = ''
+        for (const menu of bulkRejectTargets) {
+          try {
+            await rejectMenuProduction(menu.id, reason)
+            rejectedIds.push(menu.id)
+          } catch (error) {
+            failedTargets.push(menu)
+            if (!firstFailure) firstFailure = error instanceof Error ? error.message : 'Rejection failed.'
+          }
+        }
+        setBulkRejectTargets(failedTargets)
+        if (rejectedIds.length) {
+          setSelectedMenuIds((current) => current.filter((id) => !rejectedIds.includes(id)))
+          setActionMessage(`${rejectedIds.length} selected menu(s) rejected.`)
+        }
+        await fetchPending()
+        if (rejectedIds.length) await clearApprovalNotification('MENU_PRODUCTION_APPROVAL_REQUESTS')
+        if (failedTargets.length) {
+          setMenuRejectError(`${failedTargets.length} menu(s) failed: ${firstFailure}`)
+        } else {
+          setMenuRejectReason('')
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to reject selected menus.'
+        setMenuRejectError(message)
+        setActionError(message)
+      } finally {
+        setMenuRejectSubmitting(false)
+      }
+      return
+    }
     if (!menuRejectTarget) return
     const id = menuRejectTarget.id ?? ''
     const reason = menuRejectReason.trim()
@@ -529,6 +635,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
       await rejectMenuProduction(id, reason)
       await clearApprovalNotification('MENU_PRODUCTION_APPROVAL_REQUESTS')
       setActionMessage(`${menuRejectTarget.menuName} rejected.`)
+      setSelectedMenuIds((current) => current.filter((selectedId) => selectedId !== id))
       setMenuRejectTarget(null)
       setMenuRejectReason('')
       fetchPending().catch(() => null)
@@ -636,7 +743,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
           </div>
         ) : null}
 
-        {menuRejectTarget ? (
+        {menuRejectTarget || bulkRejectTargets.length > 0 ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
             <div
               className="w-full max-w-lg rounded-md border border-border bg-surface p-6 shadow-xl"
@@ -645,14 +752,18 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-semibold">Reject Menu</h2>
+                  <h2 className="text-lg font-semibold">
+                    {bulkRejectTargets.length ? `Reject ${bulkRejectTargets.length} selected menus` : 'Reject Menu'}
+                  </h2>
                   <p className="mt-1 text-sm text-muted">
-                    {menuRejectTarget.menuName}
+                    {bulkRejectTargets.length
+                      ? bulkRejectTargets.map((menu) => menu.menuName).join(', ')
+                      : menuRejectTarget?.menuName}
                   </p>
                   <p className="mt-1 text-xs font-bold text-black">
-                    {formatProductionDate(menuRejectTarget.productionDate)}
-                    {menuRejectTarget.productionCode
-                      ? ` (${menuRejectTarget.productionCode})`
+                    {formatProductionDate(bulkRejectTargets[0]?.productionDate ?? menuRejectTarget?.productionDate ?? '')}
+                    {(bulkRejectTargets[0] ?? menuRejectTarget)?.productionCode
+                      ? ` (${(bulkRejectTargets[0] ?? menuRejectTarget)?.productionCode})`
                       : ''}
                   </p>
                 </div>
@@ -683,6 +794,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
               />
               <p className="mt-2 text-xs text-muted">
                 {menuRejectReason.trim().length}/500 characters
+                {bulkRejectTargets.length ? ' · This reason applies to every selected menu.' : ''}
               </p>
               {menuRejectError ? (
                 <p className="mt-2 text-xs font-medium text-red-600">
@@ -705,7 +817,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                   disabled={menuRejectSubmitting}
                   className="rounded-md border border-danger bg-white px-4 py-2 text-xs font-semibold text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {menuRejectSubmitting ? 'Rejecting...' : 'Reject menu'}
+                  {menuRejectSubmitting ? 'Rejecting...' : bulkRejectTargets.length ? 'Reject selected' : 'Reject menu'}
                 </button>
               </div>
             </div>
@@ -1168,6 +1280,9 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                     paginatedMenuGroups.map((group, index) => {
                       const groupKey = getGroupKey(group)
                       const isExpanded = expandedGroups.includes(groupKey)
+                      const selectableMenus = group.items.filter((item) => item.approvalStatus === 'pending')
+                      const selectedMenus = selectableMenus.filter((item) => selectedMenuIds.includes(item.id))
+                      const allMenusSelected = selectableMenus.length > 0 && selectedMenus.length === selectableMenus.length
                       const costDigits = group.items.some(menu => menu.costCalculationVersion === 2) ? 2 : 0
                       const summaryItems =
                         aggregateStoreRequestSummaryByVendor(group, false, costDigits === 2)
@@ -1267,7 +1382,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                               {group.items[0]?.clientName ?? '-'}
                             </td>
                             <td className="px-4 py-3">
-                              <span className={`inline-block rounded-md px-2 py-1 text-xs font-semibold ${financeReturned ? 'border border-danger bg-danger text-white' : 'bg-primary-soft text-primary'}`}>
+                              <span className={`inline-block rounded-md px-2 py-1 text-xs font-semibold ${financeReturned ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'}`}>
                                 {batchStatus}
                               </span>
                             </td>
@@ -1327,15 +1442,42 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                     </div>
                                   ) : null}
                                   <section>
-                                    <h3 className="text-sm font-semibold text-foreground">
-                                      Menu list
-                                    </h3>
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                      <h3 className="text-sm font-semibold text-foreground">
+                                        Menu list
+                                      </h3>
+                                      {selectedMenus.length ? (
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <span className="text-xs text-muted">{selectedMenus.length} selected</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleSelectedMenuApproval(groupKey, selectedMenus)}
+                                            disabled={bulkApproving || approvingMenuId !== null || menuRejectSubmitting}
+                                            className="rounded-md bg-primary px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                                          >
+                                            {bulkApproving ? 'Approving...' : 'Approve selected'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => openBulkMenuRejectModal(selectedMenus)}
+                                            disabled={bulkApproving || approvingMenuId !== null || menuRejectSubmitting}
+                                            className="rounded-md border border-danger bg-white px-3 py-2 text-xs font-semibold text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
+                                          >
+                                            Reject selected
+                                          </button>
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                    {bulkApprovalError?.groupKey === groupKey ? (
+                                      <p role="alert" className="mt-2 text-xs text-danger">{bulkApprovalError.message}</p>
+                                    ) : null}
                                     <div className="mt-3 overflow-hidden rounded-md border border-black bg-white">
                                       <table className="dm-table !w-full !table-fixed text-sm [&_td]:!whitespace-normal [&_th]:!whitespace-normal">
                                         <colgroup>
+                                          <col className="w-[3%]" />
                                           <col className="w-[5%]" />
                                           <col className="w-[10%]" />
-                                          <col className="w-[20%]" />
+                                          <col className="w-[17%]" />
                                           <col className="w-[8%]" />
                                           <col className="w-[12%]" />
                                           <col className="w-[10%]" />
@@ -1345,6 +1487,21 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                         </colgroup>
                                         <thead className="bg-background">
                                           <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
+                                            <th className="px-2 py-3 text-center">
+                                              <input
+                                                type="checkbox"
+                                                checked={allMenusSelected}
+                                                onChange={(event) => {
+                                                  const ids = selectableMenus.map((item) => item.id)
+                                                  setSelectedMenuIds((current) => event.target.checked
+                                                    ? Array.from(new Set([...current, ...ids]))
+                                                    : current.filter((id) => !ids.includes(id)))
+                                                }}
+                                                disabled={!selectableMenus.length || bulkApproving || approvingMenuId !== null || menuRejectSubmitting}
+                                                aria-label={`Select all pending menus in ${group.productionCode ?? group.date}`}
+                                                className="h-4 w-4 accent-primary"
+                                              />
+                                            </th>
                                             <th className="px-3 py-3 font-semibold">
                                               No
                                             </th>
@@ -1378,7 +1535,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                           {group.items.length === 0 ? (
                                             <tr className="border-t border-border">
                                               <td
-                                                colSpan={9}
+                                                colSpan={10}
                                                 className="px-4 py-6 text-center text-muted"
                                               >
                                                 No menus pending in this group.
@@ -1407,6 +1564,21 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                                   key={item.id}
                                                   className="border-t border-border"
                                                 >
+                                                  <td className="px-2 py-3 text-center">
+                                                    {item.approvalStatus === 'pending' ? (
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={selectedMenuIds.includes(item.id)}
+                                                        onChange={(event) => setSelectedMenuIds((current) =>
+                                                          event.target.checked
+                                                            ? [...current, item.id]
+                                                            : current.filter((id) => id !== item.id))}
+                                                        disabled={bulkApproving || approvingMenuId !== null || menuRejectSubmitting}
+                                                        aria-label={`Select ${item.menuName}`}
+                                                        className="h-4 w-4 accent-primary"
+                                                      />
+                                                    ) : null}
+                                                  </td>
                                                   <td className="px-3 py-3 text-sm text-muted">
                                                     {itemIndex + 1}
                                                   </td>
@@ -1414,15 +1586,8 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                                     {item.group ?? '-'}
                                                   </td>
                                                   <td className="px-3 py-3">
-                                                    <p
-                                                      className="truncate !whitespace-nowrap font-semibold text-foreground"
-                                                      title={item.menuName}
-                                                    >
+                                                    <p className="truncate !whitespace-nowrap font-semibold text-foreground" title={item.menuName}>
                                                       {item.menuName}
-                                                    </p>
-                                                    <p className="mt-1 truncate !whitespace-nowrap text-xs text-muted">
-                                                      {item.recipeCode ?? '-'} ·{' '}
-                                                      {item.category}
                                                     </p>
                                                   </td>
                                                   <td className="px-3 py-3">
@@ -1468,9 +1633,10 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                                               item,
                                                             )
                                                           }
-                                                          className="whitespace-nowrap rounded-md bg-primary px-2.5 py-1.5 text-xs font-semibold text-white"
+                                                          disabled={approvingMenuId !== null || bulkApproving || menuRejectSubmitting}
+                                                          className="whitespace-nowrap rounded-md bg-primary px-2.5 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
                                                         >
-                                                          Approve
+                                                          {approvingMenuId === item.id ? 'Approving...' : 'Approve'}
                                                         </button>
                                                         <button
                                                           type="button"
@@ -1479,7 +1645,8 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                                               item,
                                                             )
                                                           }
-                                                          className="whitespace-nowrap rounded-md border border-danger bg-white px-2.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger/10"
+                                                          disabled={approvingMenuId !== null || bulkApproving || menuRejectSubmitting}
+                                                          className="whitespace-nowrap rounded-md border border-danger bg-white px-2.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
                                                         >
                                                           Reject
                                                         </button>
@@ -1498,7 +1665,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                         <tfoot className="bg-[#ccd9ec]">
                                           <tr className="border-t-2 border-primary">
                                             <td
-                                              colSpan={4}
+                                              colSpan={5}
                                               className="px-3 py-3 text-center text-xs font-bold uppercase tracking-[0.12em]"
                                             >
                                               Total
@@ -1518,9 +1685,9 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                           </tr>
                                           {portionSummary.groups.length > 0 ? (
                                             <>
-                                              <tr aria-hidden="true"><td colSpan={9} className="border-y border-primary bg-white">&nbsp;</td></tr>
+                                              <tr aria-hidden="true"><td colSpan={10} className="border-y border-primary bg-white">&nbsp;</td></tr>
                                               <tr className="border-y border-primary bg-primary text-xs font-bold uppercase tracking-[0.12em] text-white">
-                                                <td colSpan={3} className="!bg-primary px-3 py-3 text-right">Menu Group Summary</td>
+                                                <td colSpan={4} className="!bg-primary px-3 py-3 text-right">Menu Group Summary</td>
                                                 <td className="px-3 py-3">Qty</td>
                                                 <td colSpan={2} className="px-3 py-3">Selling Price/Pax</td>
                                                 <td colSpan={2} className="px-3 py-3">Estimated Revenue</td>
@@ -1544,7 +1711,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                               key={`group-portion-${item.name}`}
                                               className="border-t border-border"
                                             >
-                                              <td className="px-3 py-3 text-right text-xs font-semibold uppercase tracking-[0.12em]" colSpan={3}>
+                                              <td className="px-3 py-3 text-right text-xs font-semibold uppercase tracking-[0.12em]" colSpan={4}>
                                                 {item.name} Qty
                                               </td>
                                               <td className="px-3 py-3 font-semibold">
@@ -1557,7 +1724,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                           })}
                                           <tr className="border-t border-border">
                                             <td
-                                              colSpan={3}
+                                              colSpan={4}
                                               className="px-3 py-3 text-right text-xs font-bold uppercase tracking-[0.12em]"
                                             >
                                               Total
@@ -1574,7 +1741,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                             className="border-y border-black"
                                           >
                                             <td
-                                              colSpan={9}
+                                              colSpan={10}
                                               className="h-2 p-0"
                                               style={{
                                                 backgroundColor:
@@ -1585,7 +1752,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                           {!firstMenu?.groupSales?.length ? (<>
 <tr className="border-t border-border">
                                             <td
-                                              colSpan={4}
+                                              colSpan={5}
                                               className="px-3 py-3 text-center text-xs font-bold uppercase tracking-[0.12em]"
                                             >
                                               Selling Price/Pax
@@ -1596,7 +1763,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                           </tr>
                                           <tr className="border-t border-border">
                                             <td
-                                              colSpan={4}
+                                              colSpan={5}
                                               className="px-3 py-3 text-center text-xs font-bold uppercase tracking-[0.12em]"
                                             >
                                               Pax Calculation
@@ -1608,7 +1775,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                           </>) : null}
                                           <tr className="border-t border-border">
                                             <td
-                                              colSpan={4}
+                                              colSpan={5}
                                               className="px-3 py-3 text-center text-xs font-bold uppercase tracking-[0.12em]"
                                             >
                                               Estimated Revenue
@@ -1619,7 +1786,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                           </tr>
                                           <tr className="border-t border-border">
                                             <td
-                                              colSpan={4}
+                                              colSpan={5}
                                               className="px-3 py-3 text-center text-xs font-bold uppercase tracking-[0.12em]"
                                             >
                                               Food Cost Percentage
@@ -1631,7 +1798,7 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                             </td>
                                           </tr>
                                           <tr className="border-t border-border">
-                                            <td colSpan={4} />
+                                            <td colSpan={5} />
                                             <td colSpan={5} className="px-3 py-3">
                                               <MenuProductionSalesActions group={group} onSaved={fetchPending} />
                                             </td>
@@ -1651,36 +1818,65 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                     <h3 className="text-sm font-semibold text-foreground">
                                       Ingredient requirements per menu
                                     </h3>
-                                    <div className="mt-3 space-y-3">
+                                    <div className="mt-3 space-y-4">
                                       {group.items.map((item) => (
-                                        <article key={`ingredients-${item.id}`}>
-                                          <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+                                        <article key={`ingredients-${item.id}`} className="overflow-hidden rounded-lg border border-black bg-white shadow-sm">
+                                          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-slate-50 px-4 py-3">
                                             <div>
-                                              <p className="font-semibold text-foreground">
+                                              <p className="text-sm font-semibold text-foreground">
                                                 {item.menuName}
                                               </p>
                                               <p className="mt-1 text-xs text-muted">
                                                 {item.recipeCode ?? '-'} ·{' '}
-                                                {item.category} · {item.portion} pax
+                                                {item.category} · {item.portion} pax ·{' '}
+                                                {item.ingredients.length} ingredients
                                               </p>
                                             </div>
-                                            <span className="rounded-full bg-primary-soft px-2 py-1 text-xs font-semibold text-primary">
-                                              {item.ingredients.length} ingredients
-                                            </span>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              {item.approvalStatus === 'pending' ? (
+                                                <>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleMenuApproval(item)}
+                                                    disabled={approvingMenuId !== null || bulkApproving || menuRejectSubmitting}
+                                                    className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+                                                  >
+                                                    {approvingMenuId === item.id ? 'Approving...' : 'Approve'}
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => openMenuRejectModal(item)}
+                                                    disabled={approvingMenuId !== null || bulkApproving || menuRejectSubmitting}
+                                                    className="rounded-md border border-danger bg-white px-4 py-2 text-xs font-semibold text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-60"
+                                                  >
+                                                    Reject
+                                                  </button>
+                                                </>
+                                              ) : (
+                                                <span className="text-xs text-muted">
+                                                  {getApprovalStatusLabel(item.approvalStatus)}
+                                                </span>
+                                              )}
+                                            </div>
                                           </div>
-                                          <div className="overflow-hidden rounded-md border border-border bg-white">
-                                            <table className="dm-table !w-full !table-fixed text-sm [&_td]:!whitespace-normal [&_th]:!whitespace-normal">
+                                          {menuApprovalError?.id === item.id ? (
+                                            <p role="alert" className="border-b border-border px-4 py-2 text-xs text-danger">
+                                              {menuApprovalError.message}
+                                            </p>
+                                          ) : null}
+                                          <div className="overflow-x-auto">
+                                            <table className="dm-table !w-full min-w-[1200px] !table-fixed text-sm [&_td]:!whitespace-normal [&_th]:!whitespace-normal">
                                               <colgroup>
                                                 <col className="w-[5%]" />
-                                                <col className="w-[12%]" />
-                                                <col className="w-[20%]" />
-                                                <col className="w-[7%]" />
-                                                <col className="w-[7%]" />
-                                                <col className="w-[7%]" />
-                                                <col className="w-[7%]" />
-                                                <col className="w-[14%]" />
                                                 <col className="w-[10%]" />
-                                                <col className="w-[11%]" />
+                                                <col className="w-[24%]" />
+                                                <col className="w-[8%]" />
+                                                <col className="w-[7%]" />
+                                                <col className="w-[8%]" />
+                                                <col className="w-[8%]" />
+                                                <col className="w-[14%]" />
+                                                <col className="w-[8%]" />
+                                                <col className="w-[8%]" />
                                               </colgroup>
                                               <thead className="bg-background">
                                               <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
