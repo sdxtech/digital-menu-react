@@ -10,6 +10,8 @@ import {
 import {
   apiFetch,
   AUTH_TOKEN_REFRESHED_EVENT,
+  advanceAuthGeneration,
+  currentAuthGeneration,
 } from './api' /* Fungsi untuk melakukan fetch API dengan penanganan token dan error yang sesuai. */
 
 export type Role = 'chef' | 'corporate-chef' | 'unit-manager' | 'finance-controller' | 'executive' | 'admin-site' | 'storekeeper' | 'superadmin'/* Tipe data untuk peran pengguna dalam aplikasi. */
@@ -27,11 +29,17 @@ export type User = {
   siteOptions?: Array<{ code: string; name: string }>
 }/* Tipe data untuk informasi pengguna yang disimpan dalam konteks autentikasi. */
 
+export type AuthTokens = {
+  accessToken: string
+  refreshToken?: string
+}
+
 type AuthContextValue = {
   user: User | null
   accessToken: string | null
-  login: (email: string, password: string, rememberMe?: boolean) => Promise<User>
-  logout: () => void
+  login: (challengeId: string, code: string, rememberMe?: boolean) => Promise<User>
+  completeLogin: (tokens: AuthTokens, rememberMe?: boolean) => Promise<User>
+  logout: () => Promise<void>
   updateUser: (updates: Partial<User>) => void
 }/* Tipe data untuk nilai yang disediakan oleh konteks autentikasi, termasuk informasi pengguna, token akses, dan fungsi login/logout. */
 
@@ -196,18 +204,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [])
 
-  const login = async (email: string, password: string, rememberMe = false) => {
-    const {
-      accessToken: nextAccessToken,/* Token akses yang diterima dari respons login. */
-      refreshToken: nextRefreshToken,/* Token refresh yang diterima dari respons login, jika ada. */
-    } = await apiFetch<{
-      accessToken: string
-      refreshToken?: string
-    }>('/auth/login',/* Endpoint untuk login, dengan method POST dan body yang berisi email dan password. Respons diharapkan mengandung token akses dan opsional token refresh. */
-      {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    })/* Fungsi untuk melakukan login dengan mengirimkan email dan password ke endpoint /auth/login, dan menerima token akses dan refresh token dari respons. */
+  const completeLogin = useCallback(async (tokens: AuthTokens, rememberMe = false) => {
+    advanceAuthGeneration()
+    const generation = currentAuthGeneration()
+    const { accessToken: nextAccessToken, refreshToken: nextRefreshToken } = tokens
 
     let nextRole: Role | null = null/* Peran pengguna hasil validasi dari endpoint /auth/me; jika tidak ada role valid, login akan ditolak. */
     let me: {
@@ -235,6 +235,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       sites?: string[]
       siteOptions?: Array<{ code: string; name: string }>
     }>('/auth/me', undefined, nextAccessToken)
+    if (generation !== currentAuthGeneration()) throw new Error('Login session changed. Please sign in again.')
     nextRole = resolveRole(me?.appRole, me?.roles)
 
     if (!nextRole) {
@@ -248,7 +249,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const nextUser: User = {
       id: me?.id,
       name: me?.name,
-      email: me?.email ?? email,
+      email: me?.email ?? '',
       role: nextRole,
       roles: me?.roles,
       site: me?.site,
@@ -257,6 +258,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       sites: me?.sites,
       siteOptions: me?.siteOptions,
     }/* Buat objek User berdasarkan informasi yang diterima dari endpoint /auth/me dan hasil validasi peran. */
+    sessionStorage.removeItem('dm-logout-warning')
     const store = rememberMe ? writePersistentStorage : writeSessionStorage
     setUser(nextUser)/* Simpan informasi pengguna ke state. */
     store(USER_KEY, JSON.stringify(nextUser))/* Simpan informasi pengguna untuk durasi sesi yang dipilih. */
@@ -268,9 +270,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       removeStoredItem(REFRESH_TOKEN_KEY)/* Jika tidak ada refresh token, pastikan untuk menghapus token refresh yang mungkin tersisa dari penyimpanan sebelumnya. */
     }
     return nextUser/* Simpan informasi pengguna dan token akses ke state dan storage, dan kembalikan objek User yang baru. */
-  }
+  }, [])
+
+  const login = useCallback(async (challengeId: string, code: string, rememberMe = false) => {
+    const tokens = await apiFetch<AuthTokens>('/auth/login/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challengeId, code }),
+    })
+    return completeLogin(tokens, rememberMe)
+  }, [completeLogin])
 
   const clearAuthentication = useCallback(() => {
+    advanceAuthGeneration()
     setUser(null)
     removeStoredItem(USER_KEY)
     setAccessToken(null)
@@ -278,13 +289,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     removeStoredItem(REFRESH_TOKEN_KEY)
   }, [])
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
     const token = accessToken ?? readStoredToken()
-    if (token) {
-      apiFetch('/auth/logout', { method: 'POST' }, token).catch(() => null)/* Fungsi untuk melakukan logout, yang mengirimkan permintaan ke endpoint /auth/logout dengan token akses. Jika terjadi error saat logout, error tersebut diabaikan. */
-    }
     clearAuthentication()
-  }, [accessToken, clearAuthentication])/* Fungsi untuk melakukan logout, yang mengirimkan permintaan ke endpoint /auth/logout, membersihkan state pengguna dan token, serta menghapus data terkait dari storage. */
+    const generation = currentAuthGeneration()
+    if (!token) return
+    try {
+      await apiFetch('/auth/logout', { method: 'POST' }, token, false)
+    } catch {
+      if (generation === currentAuthGeneration()) {
+        sessionStorage.setItem('dm-logout-warning', 'You have signed out of this browser. Server session revocation could not be confirmed.')
+        window.dispatchEvent(new Event('dm-logout-warning'))
+      }
+    }
+  }, [accessToken, clearAuthentication])
 
   useEffect(() => {
     if (!accessToken) return
@@ -322,11 +340,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     () => ({
       user,
       login,
+      completeLogin,
       logout,
       accessToken,
       updateUser,
     }),/* Nilai yang disediakan oleh konteks autentikasi, yang mencakup informasi pengguna, token akses, dan fungsi login/logout. Nilai ini di-memoize untuk menghindari re-render yang tidak perlu pada komponen yang menggunakan konteks ini. */
-    [user, accessToken, logout, updateUser],/* Nilai akan di-update jika terjadi perubahan pada informasi pengguna, token akses, atau fungsi logout. */
+    [user, accessToken, logout, updateUser, login, completeLogin],/* Nilai akan di-update jika terjadi perubahan pada informasi pengguna, token akses, atau fungsi logout. */
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>/* Komponen provider untuk konteks autentikasi, yang membungkus anak-anaknya dengan AuthContext.Provider dan menyediakan nilai autentikasi. */

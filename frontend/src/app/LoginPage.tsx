@@ -1,16 +1,34 @@
+import { apiFetch, ApiError } from '../lib/api'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import AppShell from '../components/AppShell'
-import { rolePathFor, useAuth } from '../lib/auth'
+import LoginOtpDialog from '../components/LoginOtpDialog'
+import { rolePathFor, useAuth, type AuthTokens } from '../lib/auth'
+
+type LoginChallenge = { challengeId: string; maskedEmail: string; expiresAt: number; resendAvailableAt: number }
 
 const LoginPage = () => {
-  const { user, login } = useAuth() /* Menyimpan form login */
+  const { user, login, completeLogin } = useAuth() /* Menyimpan form login */
   const navigate = useNavigate()
   const [formState, setFormState] = useState({
     email: '',
     password: '',
   })
+  const [challenge, setChallenge] = useState<LoginChallenge | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [retryAt, setRetryAt] = useState(0)
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
   const [error, setError] = useState('')
+  const [logoutWarning, setLogoutWarning] = useState(() => sessionStorage.getItem('dm-logout-warning') ?? '')
+  useEffect(() => {
+    const updateWarning = () => setLogoutWarning(sessionStorage.getItem('dm-logout-warning') ?? '')
+    window.addEventListener('dm-logout-warning', updateWarning)
+    return () => window.removeEventListener('dm-logout-warning', updateWarning)
+  }, [])
   const [showPassword, setShowPassword] = useState(false) /* Menyimpan status tampilan password */
   const [rememberMe, setRememberMe] = useState(false)
 
@@ -24,22 +42,74 @@ const LoginPage = () => {
     event.preventDefault()
     const email = formState.email.trim()
     const password = formState.password.trim()
-    if (!email || !password) {
+    if (!challenge && (!email || !password)) {
       setError('Email and password are required.')  
       return
     }
+    setBusy(true)
     try {
-      const nextUser = await login(email, password, rememberMe)
-      setError('')
-      navigate(rolePathFor(nextUser.role), { replace: true })
+      if (!challenge) {
+        const next = await apiFetch<LoginChallenge | AuthTokens>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password: formState.password }) })
+        if ('accessToken' in next) {
+          const nextUser = await completeLogin(next, rememberMe)
+          navigate(rolePathFor(nextUser.role), { replace: true })
+          return
+        }
+        setChallenge(next)
+        setRetryAt(next.resendAvailableAt)
+        setFormState((prev) => ({ ...prev, password: '' }))
+        setError('')
+        return
+      }
     } catch (error) {
       const message =
         error instanceof Error
           ? error.message
           : 'Login failed. Check your email and password.'
       setError(message)
+      if (error instanceof ApiError && error.retryAfter) setRetryAt(Date.now() + error.retryAfter * 1000)
+    } finally {
+      setBusy(false)
     }
   } /* Menangani submit form login, memanggil fungsi login dari context auth, dan menangani error jika login gagal */
+
+  const verifyCode = async (code: string) => {
+    if (!challenge) return
+    setBusy(true)
+    setError('')
+    try {
+      const nextUser = await login(challenge.challengeId, code, rememberMe)
+      navigate(rolePathFor(nextUser.role), { replace: true })
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to verify code.')
+      if (error instanceof ApiError && error.retryAfter) {
+        setRetryAt(Date.now() + error.retryAfter * 1000)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const resendCode = async () => {
+    if (!challenge) return
+    setBusy(true)
+    setError('')
+    try {
+      const next = await apiFetch<LoginChallenge>('/auth/login/otp/resend', {
+        method: 'POST',
+        body: JSON.stringify({ challengeId: challenge.challengeId }),
+      })
+      setChallenge(next)
+      setRetryAt(next.resendAvailableAt)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to resend code.')
+      if (error instanceof ApiError && error.retryAfter) {
+        setRetryAt(Date.now() + error.retryAfter * 1000)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <AppShell>
@@ -116,7 +186,8 @@ const LoginPage = () => {
                     </button> {/* Tombol untuk menampilkan atau menyembunyikan password, dengan ikon mata yang berubah sesuai status showPassword. */}
                   </div>
                 </div>
-                {error ? (
+                {logoutWarning && <p role="status" className="text-xs text-warning">{logoutWarning}</p>}
+                {!challenge && error ? (
                   <p className="text-xs font-medium text-danger">{error}</p>
                 ) : null}
                 <div className="flex items-center justify-between text-xs text-muted">
@@ -141,9 +212,10 @@ const LoginPage = () => {
                 </div>
                 <button
                   type="submit"
+                  disabled={busy || (!challenge && now < retryAt)}
                   className="w-full rounded-md bg-primary px-4 py-3 text-sm font-semibold text-white shadow-[0_16px_35px_rgba(11,41,87,0.35)] transition hover:bg-primary-hover"
                 >
-                  Sign in
+                  {busy ? 'Please wait...' : 'Sign in'}
                 </button>
               </form>
 
@@ -154,6 +226,19 @@ const LoginPage = () => {
           </section>
         </div>
       </div>
+      {challenge && (
+        <LoginOtpDialog
+          key={challenge.challengeId}
+          email={challenge.maskedEmail}
+          expired={now >= challenge.expiresAt}
+          resendIn={Math.max(0, Math.ceil((retryAt - now) / 1000))}
+          busy={busy}
+          error={error}
+          onVerify={verifyCode}
+          onResend={resendCode}
+          onClose={() => { setChallenge(null); setError('') }}
+        />
+      )}
     </AppShell>
   )
 }

@@ -25,6 +25,12 @@ export class User {
   refreshTokenHash?: string;
 
   @Prop({ select: false })
+  refreshTokenDigest?: string;
+
+  @Prop({ select: false })
+  sid?: string;
+
+  @Prop({ select: false })
   lastActivityAt?: Date;
 
   @Prop({ default: 0 })

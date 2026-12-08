@@ -10,10 +10,12 @@ export const apiBaseUrl = configuredApiBaseUrl ?? 'http://localhost:3000'
 
 export class ApiError extends Error {
   status: number
+  retryAfter?: number
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, retryAfter?: number) {
     super(message)
     this.status = status
+    this.retryAfter = retryAfter
   }
 }
 
@@ -26,6 +28,13 @@ const TOKEN_KEY = 'dm-auth-token'
 const REFRESH_TOKEN_KEY = 'dm-auth-refresh-token'
 export const AUTH_TOKEN_REFRESHED_EVENT = 'dm-auth-token-refreshed'
 let hasRedirected = false
+let authGeneration = 0
+export const advanceAuthGeneration = () => {
+  authGeneration += 1
+  refreshPromise = null
+  hasRedirected = false
+}
+export const currentAuthGeneration = () => authGeneration
 let refreshPromise: Promise<string | null> | null = null
 
 const clearAuthStorage = () => {
@@ -69,7 +78,8 @@ const hasPersistentSession = () => {
 const tryRefreshAccessToken = async () => {
   if (refreshPromise) return refreshPromise
 
-  refreshPromise = (async () => {
+  const generation = authGeneration
+  const request = (async () => {
     try {
       const refreshToken = readRefreshToken()
       const response = await fetch(`${apiBaseUrl}/auth/refresh`, {
@@ -87,7 +97,7 @@ const tryRefreshAccessToken = async () => {
         refreshToken?: string
       }
       const nextAccessToken = data?.accessToken
-      if (!nextAccessToken) return null
+      if (!nextAccessToken || generation !== authGeneration) return null
 
       const storage = hasPersistentSession() ? localStorage : sessionStorage
       const otherStorage = storage === localStorage ? sessionStorage : localStorage
@@ -108,11 +118,11 @@ const tryRefreshAccessToken = async () => {
     } catch {
       return null
     } finally {
-      refreshPromise = null
+      if (generation === authGeneration) refreshPromise = null
     }
   })()
-
-  return refreshPromise
+  refreshPromise = request
+  return request
 }
 
 const buildHeaders = (options?: RequestInit, accessToken?: string) => {
@@ -140,6 +150,7 @@ export const apiFetch = async <T>(
   allowRefresh = true,
   responseType: 'json' | 'blob' = 'json',
 ): Promise<T> => {
+  const generation = authGeneration
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...options,
     credentials: options?.credentials ?? 'include',
@@ -148,27 +159,30 @@ export const apiFetch = async <T>(
 
   if (!response.ok) {
     // 🌟 INTERCEPT 503 SERVICE UNAVAILABLE (MAINTENANCE MODE)
-    if (response.status === 503 && typeof window !== 'undefined') {
+    if (response.status === 503 && typeof window !== 'undefined' &&
+      (await response.clone().json().catch(() => null) as { code?: string } | null)?.code !== 'OTP_UNAVAILABLE') {
       window.dispatchEvent(new Event('maintenance-mode-active'))
     }
 
-    if (response.status === 401 && accessToken && allowRefresh) {
+    if (response.status === 401 && accessToken && allowRefresh && generation === authGeneration) {
       const refreshedToken = await tryRefreshAccessToken()
       if (refreshedToken) {
         return apiFetch<T>(path, options, refreshedToken, false, responseType)
       }
-      handleUnauthorized()
+      if (generation === authGeneration) handleUnauthorized()
     }
+    let retryAfter = Number(response.headers.get('Retry-After')) || undefined
     let message = response.statusText
     try {
-      const data = (await response.json()) as { message?: string }
+      const data = (await response.json()) as { message?: string; retryAfter?: number }
+      if (typeof data?.retryAfter === 'number') retryAfter = data.retryAfter
       if (data?.message) {
         message = Array.isArray(data.message) ? data.message.join(', ') : data.message
       }
     } catch {
       // ignore parse errors
     }
-    throw new ApiError(message, response.status)
+    throw new ApiError(message, response.status, retryAfter)
   }
 
   if (response.status === 204) {

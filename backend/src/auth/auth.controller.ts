@@ -17,6 +17,9 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'crypto';
 import { AuthService } from './auth.service';
 import { AppRole } from './roles.constants';
+import { UseFilters } from '@nestjs/common';
+import { OtpRateLimitFilter } from './otp-rate-limit.filter';
+import { OtpChallengeDto, VerifyOtpDto } from './dto/login-otp.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshDto } from './dto/refresh.dto';
@@ -33,6 +36,7 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { SitesService, type SiteSummary } from '../sites/sites.service';
 
 const REFRESH_COOKIE_NAME = 'dm_refresh_token';
+const TRUSTED_DEVICE_COOKIE_NAME = 'dm_otp_device';
 
 @Controller('auth')
 export class AuthController {
@@ -46,34 +50,64 @@ export class AuthController {
     private readonly sites: SitesService,
   ) {}
 
+  @UseFilters(OtpRateLimitFilter)
   @Post('register')
   @SetMetadata('isPublic', true)
   @UseGuards(AuthThrottleGuard)
-  async register(
-    @Body() dto: RegisterDto,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    const tokens = await this.auth.register(dto.name, dto.email, dto.password);
-    this.setRefreshCookie(res, tokens.refreshToken);
-    return {
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    };
+  register(@Body() dto: RegisterDto) {
+    return this.auth.register(dto.name, dto.email, dto.password);
   }
 
+  @UseFilters(OtpRateLimitFilter)
   @Post('login')
   @SetMetadata('isPublic', true)
   @UseGuards(AuthThrottleGuard)
   async login(
     @Body() dto: LoginDto,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const tokens = await this.auth.login(dto.email, dto.password);
+    const result = await this.auth.login(
+      dto.email,
+      dto.password,
+      this.readCookie(req, TRUSTED_DEVICE_COOKIE_NAME),
+    );
+    if ('accessToken' in result)
+      this.setRefreshCookie(res, result.refreshToken);
+    return result;
+  }
+
+  @UseFilters(OtpRateLimitFilter)
+  @Post('login/otp/resend')
+  @SetMetadata('isPublic', true)
+  @UseGuards(AuthThrottleGuard)
+  resendOtp(@Body() dto: OtpChallengeDto) {
+    return this.auth.resendOtp(dto.challengeId);
+  }
+
+  @UseFilters(OtpRateLimitFilter)
+  @Post('login/otp/verify')
+  @SetMetadata('isPublic', true)
+  @UseGuards(AuthThrottleGuard)
+  async verifyOtp(
+    @Body() dto: VerifyOtpDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { trustedDevice, ...tokens } = await this.auth.verifyOtp(
+      dto.challengeId,
+      dto.code,
+      this.readCookie(req, TRUSTED_DEVICE_COOKIE_NAME),
+    );
     this.setRefreshCookie(res, tokens.refreshToken);
-    return {
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    };
+    res.cookie(TRUSTED_DEVICE_COOKIE_NAME, trustedDevice.token, {
+      httpOnly: true,
+      secure: this.config.get<string>('NODE_ENV') === 'production',
+      sameSite: 'lax',
+      path: '/auth',
+      expires: new Date(trustedDevice.expiresAt),
+    });
+    return tokens;
   }
 
   @Post('refresh')
@@ -103,8 +137,12 @@ export class AuthController {
     @Req() req: AuthenticatedRequest,
     @Res({ passthrough: true }) res: Response,
   ) {
-    await this.users.setRefreshToken(req.user.sub, null);
-    this.clearRefreshCookie(res);
+    if (
+      req.user.sid &&
+      (await this.users.revokeSession(req.user.sub, req.user.sid))
+    ) {
+      this.clearRefreshCookie(res);
+    }
     return { ok: true };
   }
 
@@ -290,7 +328,11 @@ export class AuthController {
       if (rawKey !== name) continue;
       const joinedValue = rawValue.join('=').trim();
       if (!joinedValue) return undefined;
-      return decodeURIComponent(joinedValue);
+      try {
+        return decodeURIComponent(joinedValue);
+      } catch {
+        return undefined;
+      }
     }
     return undefined;
   }

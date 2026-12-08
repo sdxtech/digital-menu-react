@@ -75,4 +75,27 @@ describe('MailService', () => {
       expect.any(Object),
     );
   });
+  it('sends OTP to the account even when recipient override is active', async () => {
+    const values: Record<string, string> = {
+      EMAIL_FROM: 'sender@example.test',
+      EMAIL_RECIPIENT_OVERRIDE: 'override@example.test',
+    };
+    const send = jest.fn();
+    const service = new MailService(
+      {} as never,
+      {
+        get: (key: string) => values[key],
+        getOrThrow: (key: string) => values[key],
+      } as never,
+      { send } as never,
+    );
+    await service.sendNow({
+      to: 'OWNER@example.test',
+      subject: 'OTP',
+      category: 'login-otp',
+    });
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'owner@example.test' }),
+    );
+  });
 });

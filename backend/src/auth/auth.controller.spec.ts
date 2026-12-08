@@ -8,7 +8,7 @@ describe('AuthController password reset', () => {
       setPasswordResetToken: jest.fn().mockResolvedValue(undefined),
       consumePasswordResetToken: jest.fn(),
       updatePassword: jest.fn().mockResolvedValue({ id: 'user-1' }),
-      setRefreshToken: jest.fn().mockResolvedValue(undefined),
+      revokeSession: jest.fn().mockResolvedValue(undefined),
     };
     const config = {
       getOrThrow: jest.fn((key: string) => {
@@ -94,5 +94,126 @@ describe('AuthController password reset', () => {
       createHash('sha256').update(token).digest('hex'),
     );
     expect(users.updatePassword).toHaveBeenCalledWith('user-1', 'new-secret');
+  });
+});
+
+describe('AuthController daily OTP trust', () => {
+  const setup = () => {
+    const auth = { login: jest.fn(), verifyOtp: jest.fn() };
+    const users = { revokeSession: jest.fn().mockResolvedValue(true) };
+    const config = { get: jest.fn().mockReturnValue('production') };
+    const response = {
+      cookie: jest.fn<void, [string, string, object]>(),
+      clearCookie: jest.fn<void, [string, object]>(),
+    };
+    const controller = new AuthController(
+      auth as never,
+      users as never,
+      config as never,
+      {} as never,
+      {} as never,
+    );
+    return { auth, users, response, controller };
+  };
+
+  it('sets the daily HttpOnly cookie only after OTP verification and keeps its token out of the response body', async () => {
+    const { auth, response, controller } = setup();
+    const expiresAt = Date.parse('2026-12-09T00:00:00+07:00');
+    auth.verifyOtp.mockResolvedValue({
+      accessToken: 'access',
+      refreshToken: 'refresh',
+      trustedDevice: { token: 'device-token', expiresAt },
+    });
+    const result = await controller.verifyOtp(
+      { challengeId: 'challenge', code: '123456' },
+      { headers: { cookie: 'dm_otp_device=previous-token' } } as never,
+      response as never,
+    );
+    expect(auth.verifyOtp).toHaveBeenCalledWith(
+      'challenge',
+      '123456',
+      'previous-token',
+    );
+    expect(response.cookie).toHaveBeenCalledWith(
+      'dm_otp_device',
+      'device-token',
+      {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        path: '/auth',
+        expires: new Date(expiresAt),
+      },
+    );
+    expect(result).toEqual({ accessToken: 'access', refreshToken: 'refresh' });
+  });
+
+  it('sets a refresh cookie for trusted login and forwards the browser cookie', async () => {
+    const { auth, response, controller } = setup();
+    auth.login.mockResolvedValue({
+      accessToken: 'access',
+      refreshToken: 'refresh',
+    });
+    const result = await controller.login(
+      { email: 'u@example.com', password: 'password' },
+      { headers: { cookie: 'dm_otp_device=device-token' } } as never,
+      response as never,
+    );
+    expect(auth.login).toHaveBeenCalledWith(
+      'u@example.com',
+      'password',
+      'device-token',
+    );
+    expect(response.cookie).toHaveBeenCalledTimes(1);
+    expect(response.cookie.mock.calls[0][0]).toBe('dm_refresh_token');
+    expect(result).toEqual({ accessToken: 'access', refreshToken: 'refresh' });
+  });
+
+  it('requests OTP without setting session cookies when trust is missing', async () => {
+    const { auth, response, controller } = setup();
+    auth.login.mockResolvedValue({ challengeId: 'challenge' });
+    expect(
+      await controller.login(
+        { email: 'u@example.com', password: 'password' },
+        { headers: {} } as never,
+        response as never,
+      ),
+    ).toEqual({ challengeId: 'challenge' });
+    expect(response.cookie).not.toHaveBeenCalled();
+  });
+
+  it('ignores malformed cookie encoding', async () => {
+    const { auth, response, controller } = setup();
+    auth.login.mockResolvedValue({ challengeId: 'challenge' });
+    await controller.login(
+      { email: 'u@example.com', password: 'password' },
+      { headers: { cookie: 'dm_otp_device=%ZZ' } } as never,
+      response as never,
+    );
+    expect(auth.login).toHaveBeenCalledWith(
+      'u@example.com',
+      'password',
+      undefined,
+    );
+  });
+
+  it('logs out the session while retaining daily browser trust', async () => {
+    const { users, response, controller } = setup();
+    await controller.logout(
+      { user: { sub: 'user-1', sid: 'session-1' } } as never,
+      response as never,
+    );
+    expect(users.revokeSession).toHaveBeenCalledWith('user-1', 'session-1');
+    expect(response.clearCookie).toHaveBeenCalledTimes(1);
+    expect(response.clearCookie.mock.calls[0][0]).toBe('dm_refresh_token');
+  });
+  it('does not clear the refresh cookie when an older logout no longer matches the active session', async () => {
+    const { users, response, controller } = setup();
+    users.revokeSession.mockResolvedValue(false);
+    await controller.logout(
+      { user: { sub: 'user-1', sid: 'old-session' } } as never,
+      response as never,
+    );
+    expect(response.clearCookie).not.toHaveBeenCalled();
   });
 });
