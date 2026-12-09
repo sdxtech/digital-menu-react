@@ -849,7 +849,9 @@ describe('RecipesService site visibility', () => {
           role === AppRole.Superadmin
             ? {}
             : {
-                createdBy: 'author',
+                ...(role === AppRole.CorporateChef
+                  ? { createdBy: 'author' }
+                  : {}),
                 site:
                   role === AppRole.CorporateChef
                     ? { $in: ['SITE-A'] }
@@ -941,6 +943,7 @@ describe('RecipesService site visibility', () => {
             category: 1,
             createdBy: 1,
             createdByEmail: 1,
+            createdByName: 1,
             site: 1,
             importIssues: 1,
             updatedAt: 1,
@@ -953,7 +956,7 @@ describe('RecipesService site visibility', () => {
     });
 
     it.each([AppRole.Chef, AppRole.CorporateChef])(
-      'keeps %s drafts limited to their author and site scope',
+      'keeps %s drafts within the role-specific site scope',
       async (role) => {
         const { service, recipeModel } = makeService();
         recipeModel.aggregate.mockReturnValue({
@@ -971,7 +974,7 @@ describe('RecipesService site visibility', () => {
           { issueStatus: 'no-issues' },
         );
         const scopedFilter = {
-          createdBy: 'chef',
+          ...(role === AppRole.CorporateChef ? { createdBy: 'chef' } : {}),
           isDraft: true,
           deletedAt: { $exists: false },
           site:
@@ -1017,7 +1020,6 @@ describe('RecipesService site visibility', () => {
       ).resolves.toEqual(draft);
       expect(recipeModel.findOne).toHaveBeenCalledWith({
         _id: id,
-        createdBy: 'chef',
         isDraft: true,
         deletedAt: { $exists: false },
         site: 'SITE-A',
@@ -1052,7 +1054,7 @@ describe('RecipesService site visibility', () => {
 
   describe('delete recipe drafts', () => {
     it.each([AppRole.Chef, AppRole.CorporateChef])(
-      'soft deletes only an owned draft for %s',
+      'soft deletes a scoped draft for %s',
       async (role) => {
         const { service, recipeModel, notifications, workflowMail } =
           makeService();
@@ -1069,7 +1071,7 @@ describe('RecipesService site visibility', () => {
         expect(recipeModel.findOneAndUpdate).toHaveBeenCalledWith(
           {
             _id: 'draft-1',
-            createdBy: 'author',
+            ...(role === AppRole.CorporateChef ? { createdBy: 'author' } : {}),
             isDraft: true,
             deletedAt: { $exists: false },
             site:
@@ -1100,17 +1102,16 @@ describe('RecipesService site visibility', () => {
     });
 
     it.each([
-      { createdBy: 'other-chef', isDraft: true },
-      { createdBy: 'author', isDraft: false },
+      { site: 'SITE-B', isDraft: true },
+      { site: 'SITE-A', isDraft: false },
     ])(
-      'does not delete a recipe that is not an owned draft: %o',
+      'does not delete a recipe that is outside the site or already submitted: %o',
       async (stored) => {
         const { service, recipeModel } = makeService();
         recipeModel.findOneAndUpdate.mockImplementation(
-          (filter: { createdBy: string; isDraft: boolean }) =>
+          (filter: { site: string; isDraft: boolean }) =>
             mockRecipeQuery(
-              filter.createdBy === stored.createdBy &&
-                filter.isDraft === stored.isDraft
+              filter.site === stored.site && filter.isDraft === stored.isDraft
                 ? { _id: 'recipe-1' }
                 : null,
             ),
@@ -1118,6 +1119,7 @@ describe('RecipesService site visibility', () => {
         await expect(
           service.deleteDraft('recipe-1', {
             id: 'author',
+            site: 'SITE-A',
             roles: [AppRole.Chef],
           }),
         ).rejects.toThrow('Recipe draft not found');
@@ -1181,7 +1183,15 @@ describe('RecipesService site visibility', () => {
         expect(recipeModel.findOne).toHaveBeenCalledWith({ _id: draft._id });
         expect(recipeModel.findOneAndUpdate).toHaveBeenCalledWith(
           draftFilter,
-          { $set: { name: 'Updated Draft', updatedBy: actor.id } },
+          {
+            $set: {
+              name: 'Updated Draft',
+              updatedBy: actor.id,
+              lastEditedBy: actor.id,
+              lastEditedByName: actor.id,
+              lastEditedAt: expect.any(Date) as Date,
+            },
+          },
           { new: true },
         );
       },
@@ -1205,6 +1215,8 @@ describe('RecipesService site visibility', () => {
         approvalStatus: 'approved',
         status: 'active',
         updatedBy: actor.id,
+        submittedBy: actor.id,
+        submittedAt: expect.any(Date) as Date,
         reviewedBy: actor.id,
       });
       expect(update.createdBy).toBeUndefined();
@@ -1227,7 +1239,7 @@ describe('RecipesService site visibility', () => {
     });
 
     it.each([AppRole.Chef, AppRole.CorporateChef])(
-      'keeps draft submission scoped to the author for %s',
+      'keeps draft submission scoped to the assigned site for %s',
       async (role) => {
         const { service, recipeModel } = makeService();
         recipeModel.findOne.mockReturnValue(mockRecipeQuery(null));
@@ -1236,7 +1248,7 @@ describe('RecipesService site visibility', () => {
         ).rejects.toThrow('Recipe draft not found');
         expect(recipeModel.findOne).toHaveBeenCalledWith({
           ...draftFilter,
-          createdBy: actor.id,
+          ...(role === AppRole.CorporateChef ? { createdBy: actor.id } : {}),
           site: role === AppRole.CorporateChef ? { $in: ['SITE-A'] } : 'SITE-A',
         });
         expect(recipeModel.findOneAndUpdate).not.toHaveBeenCalled();
@@ -2393,6 +2405,8 @@ describe('RecipesService site visibility', () => {
     });
     recipeModel.findOneAndUpdate.mockReturnValue({ lean });
 
+    recipeModel.findOne.mockReturnValue({ lean });
+
     await service.updateById(
       'recipe-draft',
       { name: 'Updated Draft', saveAsDraft: true },
@@ -2408,6 +2422,7 @@ describe('RecipesService site visibility', () => {
       {
         _id: 'recipe-draft',
         isDraft: true,
+        deletedAt: { $exists: false },
         createdBy: 'corporate-chef-a',
         site: { $in: ['SITE-001', 'SITE-002'] },
       },
@@ -2809,6 +2824,9 @@ describe('RecipesService site visibility', () => {
 
     it('keeps an incomplete manual price in a draft and blocks direct draft submission', async () => {
       const { service, recipeModel } = setup();
+      recipeModel.findOne.mockReturnValue(
+        mockRecipeQuery({ site: 'SITE-A', isDraft: true }),
+      );
       await service.updateById('recipe-a', {
         saveAsDraft: true,
         ingredients: [ingredient],

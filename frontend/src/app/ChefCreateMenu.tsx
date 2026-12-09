@@ -125,6 +125,7 @@ type CategoryApi = {
 }
 
 export type BaseRecipe = {
+  updatedAt?: string
   cookingMethod?: string[]
   importIssues?: string[]
   targetFoodCostPercentage?: number
@@ -347,6 +348,8 @@ const ChefCreateMenu = ({
   const searchRequestRef = useRef(0)
   const nameSearchRef = useRef<{ query: string; pending: boolean } | null>(null)
   const isMountedRef = useRef(true)
+  const initialDraftInputs = useRef<string>('')
+  const draftRevision = useRef<string | undefined>(undefined)
   const baseRecipeRef = useRef<BaseRecipe | null>(null)
 
   const handleSyncCost = async () => {
@@ -389,7 +392,7 @@ const ChefCreateMenu = ({
         ? String(baseRecipe.portionSize)
         : '1'
 
-    setRecipeForm({
+    const loadedForm = {
       targetFoodCostPercentage: baseRecipe.targetFoodCostPercentage != null
         ? String(baseRecipe.targetFoodCostPercentage) : '',
       name: baseRecipe.name ?? '',
@@ -397,13 +400,13 @@ const ChefCreateMenu = ({
       description: baseRecipe.description ?? '',
       cookingMethod: baseRecipe.cookingMethod?.length ? [...baseRecipe.cookingMethod] : [''],
       portionSize,
-    })
+    }
+    setRecipeForm(loadedForm)
 
     const baseIngredients = Array.isArray(baseRecipe.ingredients)
       ? baseRecipe.ingredients
       : []
-    setIngredientRows(
-      baseIngredients.length
+    const loadedRows = baseIngredients.length
         ? baseIngredients.map((ingredient) =>
             createIngredientRow({
               ingredientType: ingredient.ingredientType ?? '',
@@ -435,8 +438,10 @@ const ChefCreateMenu = ({
               ),
             }),
           )
-        : [createIngredientRow()],
-    )
+        : [createIngredientRow()]
+    setIngredientRows(loadedRows)
+    initialDraftInputs.current = JSON.stringify([loadedForm, loadedRows])
+    draftRevision.current = baseRecipe.updatedAt
     setIngredientPage(1)
     setResubmitFeedback('')
     setResubmitModalOpen(false)
@@ -1625,12 +1630,17 @@ const ChefCreateMenu = ({
       let createdRecipeVersion: number | undefined
 
       if (isEditMode && editingRecipeId) {
-        await updateRecipe(editingRecipeId, {
-          ...basePayload,
-          ...(isDraftRecipe ? { saveAsDraft: true } : {}),
-        })
+        const draftInputs = JSON.stringify([recipeForm, ingredientRows])
+        if (!isDraftRecipe || draftInputs !== initialDraftInputs.current || options.saveAsDraft) {
+          const saved = await updateRecipe(editingRecipeId, {
+            ...basePayload,
+            ...(isDraftRecipe ? { saveAsDraft: true, expectedUpdatedAt: draftRevision.current } : {}),
+          })
+          draftRevision.current = saved.updatedAt
+          initialDraftInputs.current = draftInputs
+        }
         if (isDraftRecipe && !options.saveAsDraft) {
-          await submitRecipeDraft(editingRecipeId)
+          await submitRecipeDraft(editingRecipeId, draftRevision.current)
           onSaved?.()
           navigate(recipeDraftsPath, { replace: true })
           return

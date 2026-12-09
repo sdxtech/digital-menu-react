@@ -6,6 +6,11 @@ import { getApprovalStatusLabel, type ApprovalStatusLabelValue } from '../lib/st
 type ProductionInformationProps = {
   financeItems: Array<{
     approvalStatus: ApprovalStatusLabelValue
+    submittedByName?: string
+    createdByName?: string
+    lastEditedByName?: string
+    lastEditedAt?: string
+    submittedAt?: string
     financeApprovalRequired?: boolean
     financeCostStatus?: ApprovalStatusLabelValue
     financeSalesStatus?: ApprovalStatusLabelValue
@@ -50,11 +55,19 @@ const ProductionInformation = ({
   const fields: Array<[string, string | number | undefined]> = [
     ['Production code', productionCode], ['Batch status', batchStatus],
     ['Created date', formatCreatedDate(createdAt)], ['Production date', formatProductionDate(productionDate)],
-    ['Submitted by', submittedBy], ['Client', client],
+    ['Submitted by', submittedBy || financeItems[0]?.submittedByName || '—'], ['Client', client],
     ['Admin', admin], ['Total menu', totalMenu],
     ['Reviewed by', reviewedBy], ['Approval status', approvalStatus],
     ['Storekeeper', storekeeper], ['Store request status', storeRequestStatus],
   ]
+
+  const draftAudit = financeItems[0]
+  fields.push(
+    ['Created by', draftAudit?.createdByName || '—'],
+    ['Last edited by (draft)', draftAudit?.lastEditedByName || '—'],
+    ['Last draft edit', draftAudit?.lastEditedAt ? formatCreatedDate(draftAudit.lastEditedAt) : '—'],
+    ['Submitted at', draftAudit?.submittedAt ? formatCreatedDate(draftAudit.submittedAt) : '—'],
+  )
 
   if (requiredFinanceItems.length > 0) {
     fields.splice(10, 0,

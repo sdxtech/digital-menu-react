@@ -46,7 +46,7 @@ const ChefRecipeDrafts = () => {
   const navigate = useNavigate()
   const { accessToken, user } = useAuth()
   const isSuperadmin = user?.role === 'superadmin'
-  const columnCount = isSuperadmin ? 10 : 8
+  const columnCount = isSuperadmin ? 10 : 9
   const workspacePath = user?.role === 'superadmin' ? '/superadmin' : user?.role === 'corporate-chef' ? '/corporate-chef' : '/chef'
   const [drafts, setDrafts] = useState<DraftSummary[]>([])
   const [page, setPage] = useState(1)
@@ -160,6 +160,7 @@ const ChefRecipeDrafts = () => {
         state: {
           baseRecipe: {
             id,
+            updatedAt: fullDraft.updatedAt,
             recipeCode: fullDraft.recipeCode,
             version: fullDraft.version,
             name: fullDraft.name,
@@ -348,7 +349,7 @@ const ChefRecipeDrafts = () => {
                 <th className="px-4 py-3 font-semibold">Recipe Code</th>
                 <th className="px-4 py-3 font-semibold">Recipe Name</th>
                 <th className="px-4 py-3 font-semibold">Category</th>
-                {isSuperadmin && <th className="px-4 py-3 font-semibold">Owner</th>}
+                <th className="px-4 py-3 font-semibold">Created By</th>
                 {isSuperadmin && <th className="px-4 py-3 font-semibold">Site</th>}
                 <th className="px-4 py-3 font-semibold">Ingredients</th>
                 <th className="px-4 py-3 font-semibold">Issues</th>
@@ -380,7 +381,7 @@ const ChefRecipeDrafts = () => {
                       {draft.name}
                     </td>
                     <td className="px-4 py-3">{draft.category}</td>
-                    {isSuperadmin && <td className="px-4 py-3">{draft.createdByName || draft.createdByEmail || draft.createdBy || '-'}</td>}
+                    <td className="px-4 py-3">{draft.createdByName || draft.createdByEmail || draft.createdBy || '-'}</td>
                     {isSuperadmin && <td className="px-4 py-3">{draft.siteName || draft.site || '-'}</td>}
                     <td className="px-4 py-3">{draft.ingredientsCount}</td>
                     <td className="px-4 py-3">

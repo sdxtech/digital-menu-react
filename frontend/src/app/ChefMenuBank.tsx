@@ -1,3 +1,4 @@
+import RecipeDraftAudit, { type RecipeDraftAttribution } from '../components/RecipeDraftAudit'
 import LoadingIndicator from '../components/LoadingIndicator'
 import LoadingTableBody from '../components/LoadingTableBody'
 import PageHeading from '../components/PageHeading'
@@ -33,7 +34,7 @@ type RecipeIngredient = {
   prodUomCode?: string
 }
 
-type Recipe = {
+type Recipe = RecipeDraftAttribution & {
   cookingMethod?: string[]
   targetFoodCostPercentage?: number
   foodCostRecipe?: number
@@ -737,6 +738,7 @@ const ChefMenuBank = () => {
                 </span>{' '}
                 {updatedByLabel} | {updatedAtLabel}
               </p>
+              <RecipeDraftAudit recipe={selectedRecipe} />
             </div>
           </div>
         </div>

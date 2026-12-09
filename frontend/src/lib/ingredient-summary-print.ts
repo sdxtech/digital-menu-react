@@ -1,6 +1,7 @@
 import type { SpreadsheetCell, SpreadsheetSheet } from './spreadsheet-export'
 
 export type SummaryPrintMenu = {
+  createdByName?: string
   submittedByName?: string
   approvalStatus?: 'pending' | 'approved' | 'rejected'
   reviewedBy?: string
@@ -37,7 +38,7 @@ export const summaryApprovalRows = (groups: SummaryPrintGroup[]): string[][] => 
   const menus = groups.flatMap(group => group.items)
   return [[
     names(groups.map(group => group.productionCode)),
-    names(menus.map(menu => menu.submittedByName)),
+    names(menus.map(menu => menu.createdByName)),
     approval(menus, false),
     approval(menus, true),
   ]]

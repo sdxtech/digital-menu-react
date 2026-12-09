@@ -4,13 +4,13 @@ import { printIngredientSummary, summaryApprovalRows, summaryMetadata } from '..
 
 test('approval summary combines production codes and deduplicates chef and approver names', () => {
   const menu = {
-    submittedByName: ' Chef One ', approvalStatus: 'approved' as const,
+    createdByName: ' Chef One ', approvalStatus: 'approved' as const,
     reviewedBy: 'UM One', financeApprovalRequired: true,
     financeCostStatus: 'approved' as const, financeCostReviewedBy: 'Finance One',
   }
   assert.deepEqual(summaryApprovalRows([
     { productionCode: 'MPR001', items: [menu, menu] },
-    { productionCode: 'MPR002', items: [{ ...menu, submittedByName: 'Chef Two' }] },
+    { productionCode: 'MPR002', items: [{ ...menu, createdByName: 'Chef Two' }] },
     { productionCode: 'MPR001', items: [menu] },
   ]), [[
     'MPR001, MPR002', 'Chef One, Chef Two', 'Approved (UM One)', 'Approved (Finance One)',
@@ -187,7 +187,7 @@ test('PDF shows SR information before the repeating column header and restores t
         [new Date('2026-11-23T00:00:00Z'), 'S116', 'Client A', 'MPR001'],
         [new Date('2026-11-23T00:00:00Z'), 'S116', 'Client B', 'MPR002'],
       ] }], [
-        { siteName: 'Site One', productionCode: 'MPR001', items: [{ submittedByName: 'Chef One' }] },
+        { siteName: 'Site One', productionCode: 'MPR001', items: [{ createdByName: 'Chef One' }] },
         { productionCode: 'MPR002', items: [{}] },
       ])
       if (failPrint) assert.throws(print, /Print failed/)
