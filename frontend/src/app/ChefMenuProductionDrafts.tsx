@@ -26,7 +26,7 @@ const ChefMenuProductionDrafts = () => {
   const navigate = useNavigate()
   const { accessToken, user } = useAuth()
   const isSuperadmin = user?.role === 'superadmin'
-  const columnCount = isSuperadmin ? 9 : 7
+  const columnCount = isSuperadmin ? 9 : 8
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [items, setItems] = useState<MenuProductionApi[]>([])
@@ -130,7 +130,7 @@ const ChefMenuProductionDrafts = () => {
                 <th className="px-4 py-3 font-semibold">Production Date</th>
                 <th className="px-4 py-3 font-semibold">Client</th>
                 {isSuperadmin ? <th className="px-4 py-3 font-semibold">Site</th> : null}
-                {isSuperadmin ? <th className="px-4 py-3 font-semibold">Owner</th> : null}
+                <th className="px-4 py-3 font-semibold">Created By</th>
                 <th className="px-4 py-3 font-semibold">Menus</th>
                 <th className="px-4 py-3 font-semibold">Last Updated</th>
                 <th className="px-4 py-3 font-semibold">Action</th>
@@ -170,7 +170,7 @@ const ChefMenuProductionDrafts = () => {
                       <td className="px-4 py-3">{formatProductionDate(firstMenu?.productionDate)}</td>
                       <td className="px-4 py-3">{firstMenu?.clientName ?? '-'}</td>
                       {isSuperadmin ? <td className="px-4 py-3">{firstMenu?.site ?? '-'}</td> : null}
-                      {isSuperadmin ? <td className="px-4 py-3">{firstMenu?.createdByName || firstMenu?.createdBy || '-'}</td> : null}
+                      <td className="px-4 py-3">{firstMenu?.createdByName || firstMenu?.createdBy || '-'}</td>
                       <td className="px-4 py-3">{menus.length}</td>
                       <td className="px-4 py-3 text-muted">
                         {formatCreatedDate(lastUpdated)}

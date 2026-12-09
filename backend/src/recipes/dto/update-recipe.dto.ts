@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsDateString,
   IsBoolean,
   IsNotEmpty,
   IsNumber,
@@ -13,7 +14,13 @@ import {
 import { Type } from 'class-transformer';
 import { RecipeIngredientDto } from './create-recipe.dto';
 
-export class UpdateRecipeDto {
+export class DraftRevisionDto {
+  @IsOptional()
+  @IsDateString()
+  expectedUpdatedAt?: string;
+}
+
+export class UpdateRecipeDto extends DraftRevisionDto {
   @IsOptional()
   @IsString()
   site?: string;

@@ -42,6 +42,8 @@ export type RecipeApprovalHistoryEntry = {
 
 @Schema({ timestamps: true })
 export class Recipe {
+  updatedAt?: Date;
+
   @Prop({
     type: String,
     trim: true,
@@ -174,6 +176,24 @@ export class Recipe {
     default: [],
   })
   ingredients: RecipeIngredient[];
+
+  @Prop({ type: String })
+  lastEditedBy?: string;
+
+  @Prop({ type: Date })
+  lastEditedAt?: Date;
+
+  @Prop({ type: String })
+  submittedBy?: string;
+
+  @Prop({ type: String })
+  lastEditedByName?: string;
+
+  @Prop({ type: String })
+  submittedByName?: string;
+
+  @Prop({ type: Date })
+  submittedAt?: Date;
 
   @Prop({ type: String, index: true })
   createdBy?: string;

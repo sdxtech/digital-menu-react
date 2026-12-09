@@ -78,6 +78,12 @@ export type Recipe = {
   updatedAt?: string
   createdBy?: string
   createdByName?: string
+  lastEditedBy?: string
+  lastEditedByName?: string
+  lastEditedAt?: string
+  submittedBy?: string
+  submittedByName?: string
+  submittedAt?: string
   createdByEmail?: string
   updatedBy?: string
   updatedByName?: string
@@ -190,6 +196,7 @@ type CreateRecipeInput = {
 }
 
 type UpdateRecipeInput = {
+  expectedUpdatedAt?: string
   site?: string;
   priceSourceSite?: string
   cookingMethod?: string[]
@@ -292,8 +299,8 @@ type RawMaterialSearchPage = Pick<RawMaterialsMeta, 'total' | 'page' | 'limit' |
 
 type ChefDataContextValue = ChefDataState & {
   createRecipe: (input: CreateRecipeInput) => Promise<Recipe>
-  updateRecipe: (id: string, input: UpdateRecipeInput) => Promise<void>
-  submitRecipeDraft: (id: string) => Promise<Recipe>
+  updateRecipe: (id: string, input: UpdateRecipeInput) => Promise<Recipe>
+  submitRecipeDraft: (id: string, expectedUpdatedAt?: string) => Promise<Recipe>
   importRecipesFromExcel: (file: File, site?: string) => Promise<RecipeImportResult>
   approveRecipe: (id: string) => Promise<void>
   rejectRecipe: (id: string, reason: string) => Promise<void>
@@ -418,6 +425,12 @@ const mapRecipe = (item: RecipeApi): Recipe => {
       : [],
     createdAt: item.createdAt ?? new Date().toISOString(),
     updatedAt: item.updatedAt ?? item.createdAt ?? new Date().toISOString(),
+    lastEditedBy: item.lastEditedBy,
+    lastEditedByName: item.lastEditedByName,
+    lastEditedAt: item.lastEditedAt,
+    submittedBy: item.submittedBy,
+    submittedByName: item.submittedByName,
+    submittedAt: item.submittedAt,
     createdBy: item.createdBy ?? '',
     createdByName: item.createdByName ?? '',
     createdByEmail: item.createdByEmail ?? '',
@@ -683,16 +696,17 @@ export const ChefDataProvider = ({ children }: { children: ReactNode }) => {
       ...prev,
       recipes: upsertById(prev.recipes, mapped),
     }))
+    return mapped
   }
 
-  const submitRecipeDraft = async (id: string) => {
+  const submitRecipeDraft = async (id: string, expectedUpdatedAt?: string) => {
     if (!accessToken) {
       throw new Error('Please log in first to submit the recipe draft.')
     }
 
     const updated = await apiFetch<RecipeApi>(
       `/recipes/${id}/submit-draft`,
-      { method: 'PATCH' },
+      { method: 'PATCH', body: JSON.stringify({ expectedUpdatedAt }) },
       accessToken,
     )
     const mapped = mapRecipe(updated)

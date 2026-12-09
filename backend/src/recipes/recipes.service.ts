@@ -1,3 +1,4 @@
+import { sameDraftValue } from '../common/draft-value';
 import {
   BadRequestException,
   ConflictException,
@@ -340,6 +341,13 @@ export class RecipesService {
       status: autoApprove ? 'active' : (input.status ?? 'draft'),
       approvalStatus: autoApprove ? 'approved' : 'pending',
       isDraft: saveAsDraft,
+      ...(!saveAsDraft && actor?.id
+        ? {
+            submittedBy: actor.id,
+            submittedByName: actor.name?.trim() || actor.id,
+            submittedAt: new Date(),
+          }
+        : {}),
       ...(autoApprove ? { reviewedAt: new Date() } : {}),
       ingredients: autoApprove
         ? this.withoutRecipeEstimates(costFields.ingredients)
@@ -605,7 +613,7 @@ export class RecipesService {
     const isSuperadmin = this.isSuperadminActor(actor);
     const baseFilter = this.withSiteFilter(
       {
-        ...(isSuperadmin ? {} : { createdBy: actor.id }),
+        ...this.draftAuthorFilter(actor),
         isDraft: true,
         deletedAt: { $exists: false },
       },
@@ -641,6 +649,7 @@ export class RecipesService {
           category: 1,
           createdBy: 1,
           createdByEmail: 1,
+          createdByName: 1,
           site: 1,
           importIssues: 1,
           updatedAt: 1,
@@ -685,7 +694,7 @@ export class RecipesService {
         this.withSiteFilter(
           {
             _id: id,
-            ...(isSuperadmin ? {} : { createdBy: actor.id }),
+            ...this.draftAuthorFilter(actor),
             isDraft: true,
             deletedAt: { $exists: false },
           },
@@ -776,7 +785,11 @@ export class RecipesService {
     return result;
   }
 
-  async submitDraft(id: string, actor?: RecipeActor) {
+  async submitDraft(
+    id: string,
+    actor?: RecipeActor,
+    expectedUpdatedAt?: string,
+  ) {
     if (!actor?.id) {
       throw new BadRequestException(
         'Recipe author identity is required to submit a draft.',
@@ -787,7 +800,7 @@ export class RecipesService {
     const filter = this.withSiteFilter(
       {
         _id: id,
-        ...(isSuperadmin ? {} : { createdBy: actor.id }),
+        ...this.draftAuthorFilter(actor),
         isDraft: true,
         deletedAt: { $exists: false },
       },
@@ -795,6 +808,13 @@ export class RecipesService {
     );
     const existing = await this.recipeModel.findOne(filter).lean();
     if (!existing) throw new NotFoundException('Recipe draft not found');
+    if (
+      expectedUpdatedAt &&
+      existing.updatedAt?.toISOString() !== expectedUpdatedAt
+    )
+      throw new ConflictException(
+        'Draft changed. Reopen it before submitting.',
+      );
     await this.validateTargetFoodCost(existing.targetFoodCostPercentage);
     if (!existing.name?.trim() || !existing.category?.trim()) {
       throw new BadRequestException('Recipe name and category are required.');
@@ -839,10 +859,16 @@ export class RecipesService {
       : {};
     const updated = await this.recipeModel
       .findOneAndUpdate(
-        filter,
+        {
+          ...filter,
+          ...('updatedAt' in existing ? { updatedAt: existing.updatedAt } : {}),
+        },
         {
           $set: {
             isDraft: false,
+            submittedBy: actor.id,
+            submittedByName: actor.name?.trim() || actor.id,
+            submittedAt: new Date(),
             ...(hasManualPrices ? { ingredients: existing.ingredients } : {}),
             ...(existing.importIssues !== undefined
               ? {
@@ -947,7 +973,7 @@ export class RecipesService {
         this.withSiteFilter(
           {
             _id: id,
-            ...(isSuperadmin ? {} : { createdBy: actor.id }),
+            ...this.draftAuthorFilter(actor),
             isDraft: true,
             deletedAt: { $exists: false },
           },
@@ -1496,19 +1522,17 @@ export class RecipesService {
           isSuperadmin ? undefined : this.getActorSiteScope(actor),
         ),
       )
-      .select({
-        targetFoodCostPercentage: 1,
-        site: 1,
-        approvalStatus: 1,
-        isDraft: 1,
-        importIssues: 1,
-        name: 1,
-        category: 1,
-        portionSize: 1,
-        ingredients: 1,
-      })
       .lean();
     if (!targetRecipe) throw new NotFoundException('Recipe not found');
+    if (input.saveAsDraft && !targetRecipe.isDraft)
+      throw new ConflictException('This recipe is no longer a draft.');
+    if (
+      targetRecipe.isDraft &&
+      input.expectedUpdatedAt &&
+      targetRecipe.updatedAt?.toISOString() !== input.expectedUpdatedAt
+    ) {
+      throw new ConflictException('Draft changed. Reopen it before saving.');
+    }
     if (priceSourceSite && targetRecipe.isDraft) {
       throw new BadRequestException('Draft prices must use the recipe site.');
     }
@@ -1664,9 +1688,28 @@ export class RecipesService {
     const reviewedFields = autoApprove
       ? this.buildActorFields(actor, 'reviewed')
       : {};
+    const draftChanged =
+      targetRecipe.isDraft &&
+      (Object.entries($set).some(([key, value]) => {
+        const saved: unknown = Reflect.get(targetRecipe, key);
+        return !sameDraftValue(
+          value,
+          saved ?? (Array.isArray(value) ? [] : undefined),
+        );
+      }) ||
+        Object.keys($unset).some(
+          (key) => Reflect.get(targetRecipe, key) != null,
+        ));
     const updatePayload: Record<string, unknown> = {
       $set: {
         ...$set,
+        ...(draftChanged && actor
+          ? {
+              lastEditedBy: actor.id,
+              lastEditedByName: actor.name?.trim() || actor.id,
+              lastEditedAt: new Date(),
+            }
+          : {}),
         ...updatedFields,
         ...(autoApprove
           ? {
@@ -1689,7 +1732,14 @@ export class RecipesService {
           {
             _id: id,
             ...(targetRecipe.isDraft
-              ? { isDraft: true, deletedAt: { $exists: false } }
+              ? {
+                  isDraft: true,
+                  ...(actor ? this.draftAuthorFilter(actor) : {}),
+                  deletedAt: { $exists: false },
+                  ...('updatedAt' in targetRecipe
+                    ? { updatedAt: targetRecipe.updatedAt }
+                    : {}),
+                }
               : {}),
             ...(isCorporateChefActor
               ? preserveDraft
@@ -1700,11 +1750,6 @@ export class RecipesService {
                         ? 'approved'
                         : 'pending',
                   }
-              : {}),
-            ...(!isSuperadmin && actor?.roles?.includes(AppRole.Chef)
-              ? {
-                  $or: [{ isDraft: { $ne: true } }, { createdBy: actor.id }],
-                }
               : {}),
           },
           isSuperadmin
@@ -1719,6 +1764,8 @@ export class RecipesService {
         },
       )
       .lean();
+    if (!updated && targetRecipe.isDraft)
+      throw new ConflictException('Draft changed. Reopen it before saving.');
     if (!updated) throw new NotFoundException('Recipe not found');
 
     return updated;
@@ -3522,6 +3569,19 @@ export class RecipesService {
     if (actor.email)
       fields[`${prefix}ByEmail`] = actor.email.trim().toLowerCase();
     return fields;
+  }
+
+  private draftAuthorFilter(actor: RecipeActor) {
+    if (this.isSuperadminActor(actor)) return {};
+    if (
+      actor.roles?.includes(AppRole.Chef) &&
+      !this.isCorporateChefActor(actor)
+    ) {
+      if (!actor.site?.trim())
+        throw new ForbiddenException('Chef site is required.');
+      return { site: actor.site.trim() };
+    }
+    return { createdBy: actor.id };
   }
 
   private isSuperadminActor(actor?: RecipeActor) {

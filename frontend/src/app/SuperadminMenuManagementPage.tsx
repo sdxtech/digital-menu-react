@@ -1,3 +1,4 @@
+import RecipeDraftAudit, { type RecipeDraftAttribution } from '../components/RecipeDraftAudit'
 import LoadingTableBody from '../components/LoadingTableBody'
 import PageHeading from '../components/PageHeading'
 import RecipeImportTemplateDownload from '../components/RecipeImportTemplateDownload'
@@ -63,7 +64,7 @@ type RecipeIngredient = {
   foodCost?: number
 }
 
-type Recipe = {
+type Recipe = RecipeDraftAttribution & {
   cookingMethod?: string[]
   targetFoodCostPercentage?: number
   id?: string
@@ -4132,6 +4133,7 @@ const SuperadminMenuManagementPage = () => {
                     selectedRecipe.updatedAt ?? selectedRecipe.createdAt,
                   )}
                 </p>
+                <RecipeDraftAudit recipe={selectedRecipe} />
               </div>
             </div>
           </section>

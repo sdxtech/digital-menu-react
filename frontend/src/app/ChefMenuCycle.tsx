@@ -231,6 +231,8 @@ const ChefMenuCycle = ({
     ? '/superadmin/menu-management?tab=menu-production'
     : '/chef/menu-cycle'
   const hydratedDraftRef = useRef('')
+  const savedDraftCode = useRef('')
+  const draftInputsChanged = useRef(false)
   const restoredDraftMenusRef = useRef<Map<string, MenuProduction>>(new Map())
   const restoredDraftVendorsRef = useRef('')
   const [draftRecipesLoading, setDraftRecipesLoading] = useState(false)
@@ -344,6 +346,8 @@ const ChefMenuCycle = ({
     if (!draftMenus.length) return
 
     hydratedDraftRef.current = draftProductionCode
+    savedDraftCode.current = draftProductionCode
+    draftInputsChanged.current = false
     setProductionSite(draftMenus[0]?.site ?? '')
     setProductionChefId(draftMenus[0]?.createdBy ?? '')
     setProductionUnitManagerId(draftMenus[0]?.unitManagerId ?? '')
@@ -1116,6 +1120,7 @@ const ChefMenuCycle = ({
     if (!currentRow) return
     const selection = updateMenuRecipeSelection(currentRow, recipeId, recipeQuery)
     if (selection.resetIngredientSelections) {
+      draftInputsChanged.current = true
       // A replaced recipe follows Add Menu pricing, not the old draft snapshot.
       restoredDraftMenusRef.current.delete(id)
       setSelectedVendorPriceByIngredientKey((current) => clearRowIngredientSelections(current, id))
@@ -1191,6 +1196,7 @@ const ChefMenuCycle = ({
       return
     }
 
+    draftInputsChanged.current = true
     setMenuRows((prev) => {
       const nextRows = [...prev, createMenuInputRow()]
       const nextTotalPages = Math.max(1, Math.ceil(nextRows.length / INPUT_ROWS_PER_PAGE))
@@ -1202,6 +1208,7 @@ const ChefMenuCycle = ({
   }/* Fungsi untuk menambahkan baris input menu baru ke daftar menuRows saat pengguna mengklik tombol "Add menu". Fungsi ini juga memeriksa apakah tanggal produksi sudah dipilih sebelum menambahkan baris baru, dan jika belum, akan menampilkan pesan error. Setelah menambahkan baris baru, fungsi ini juga menghitung total halaman yang baru dan mengatur halaman saat ini ke halaman terakhir untuk memastikan baris baru terlihat. Digunakan sebagai onClick handler untuk tombol "Add menu". */
 
   const handleRemoveMenuRow = (id: string) => {
+    draftInputsChanged.current = true
     setMenuRows((prev) => {
       const nextRows = prev.filter((row) => row.id !== id)
       return nextRows.length === 0 ? [createMenuInputRow()] : nextRows
@@ -1438,17 +1445,17 @@ const ChefMenuCycle = ({
 
     try {
       if (draftProductionCode) {
-        const updatedDraft = await replaceMenuProductionDraft(
-          draftProductionCode,
-          payload.map((item) => ({ ...item, saveAsDraft: true })),
-        )
-        const nextProductionCode = updatedDraft[0]?.productionCode
-        if (!options.saveAsDraft) {
-          if (!nextProductionCode) {
-            throw new Error('Updated menu production draft has no production code.')
-          }
-          await submitMenuProductionDraft(nextProductionCode)
+        if (options.saveAsDraft || draftInputsChanged.current || draftCostsSynced) {
+          const updated = await replaceMenuProductionDraft(
+            savedDraftCode.current,
+            payload.map((item) => ({ ...item, saveAsDraft: true })),
+          )
+          const nextCode = updated[0]?.productionCode
+          if (!nextCode) throw new Error('Updated menu production draft has no production code.')
+          savedDraftCode.current = nextCode
+          draftInputsChanged.current = false
         }
+        if (!options.saveAsDraft) await submitMenuProductionDraft(savedDraftCode.current)
       } else {
         await addMenuProductionsBulk(payload)
       }
@@ -1539,7 +1546,7 @@ const ChefMenuCycle = ({
   const inputTableColumnCount = showEstimatedCostColumns ? 10 : 8
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" onChangeCapture={() => { draftInputsChanged.current = true }}>
       <div className="space-y-2">
         {!embedded ? (
           <div>
