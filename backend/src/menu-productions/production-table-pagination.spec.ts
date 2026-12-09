@@ -332,6 +332,7 @@ describe('Production table pagination', () => {
 
   it('paginates chef drafts without dropping other menus in the selected batch', async () => {
     const { model, service } = setup();
+    model.find.mockReturnValueOnce({ lean: jest.fn().mockResolvedValue([]) });
     const result = await service.findDrafts('chef-id', 'SITE-A', false, {
       page: 1,
       limit: 10,
@@ -340,7 +341,7 @@ describe('Production table pagination', () => {
     expect(result.items).toHaveLength(2);
     expect(model.find).toHaveBeenCalledWith({
       $and: [
-        { isDraft: true, createdBy: 'chef-id', site: 'SITE-A' },
+        { isDraft: true, draftStage: { $exists: false }, site: 'SITE-A' },
         { _id: { $in: ids } },
       ],
     });

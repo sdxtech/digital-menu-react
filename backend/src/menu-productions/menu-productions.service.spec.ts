@@ -14,6 +14,11 @@ describe('MenuProductionsService sales input', () => {
       { findVendorPrices: jest.fn().mockResolvedValue([]) } as never,
     );
 
+  const draftQuery = (rows: unknown[]) => ({
+    sort: jest.fn().mockReturnThis(),
+    lean: jest.fn().mockResolvedValue(rows),
+  });
+
   it('syncs production drafts across chefs and sites while keeping manual prices without a site price', async () => {
     const drafts = ['SITE-A', 'SITE-B', 'SITE-C'].map((site) => ({
       _id: `draft-${site}`,
@@ -82,7 +87,11 @@ describe('MenuProductionsService sales input', () => {
       updatedDrafts: 3,
       skippedDrafts: 0,
     });
-    expect(menuProductionModel.find).toHaveBeenCalledWith({ isDraft: true });
+    expect(menuProductionModel.find).toHaveBeenCalledWith({
+      isDraft: true,
+      draftStage: { $exists: false },
+      draftBatchChange: { $exists: false },
+    });
     expect(findVendorPrices).toHaveBeenCalledWith(
       expect.objectContaining({
         site: 'SITE-A',
@@ -669,16 +678,18 @@ describe('MenuProductionsService sales input', () => {
     );
   });
 
-  it('only lists menu production drafts owned by the chef', async () => {
+  it('lists shared menu production drafts in the chef site', async () => {
     const lean = jest.fn().mockResolvedValue([]);
     const sort = jest.fn().mockReturnValue({ lean });
-    const find = jest.fn().mockReturnValue({ sort });
+    const find = jest
+      .fn()
+      .mockReturnValue({ sort, lean: jest.fn().mockResolvedValue([]) });
     const service = createService({ find });
 
     await service.findDrafts('chef-1', 'SITE-001');
 
     expect(find).toHaveBeenCalledWith({
-      createdBy: 'chef-1',
+      draftStage: { $exists: false },
       isDraft: true,
       site: 'SITE-001',
     });
@@ -687,37 +698,60 @@ describe('MenuProductionsService sales input', () => {
   it('lists drafts across chefs for superadmin while preserving site scope', async () => {
     const lean = jest.fn().mockResolvedValue([]);
     const sort = jest.fn().mockReturnValue({ lean });
-    const find = jest.fn().mockReturnValue({ sort });
+    const find = jest
+      .fn()
+      .mockReturnValue({ sort, lean: jest.fn().mockResolvedValue([]) });
     const service = createService({ find });
     await service.findDrafts('admin-1', undefined, true);
-    expect(find).toHaveBeenLastCalledWith({ isDraft: true });
+    expect(find).toHaveBeenLastCalledWith({
+      draftStage: { $exists: false },
+      isDraft: true,
+    });
     await service.findDrafts('admin-1', 'SITE-001', true);
-    expect(find).toHaveBeenLastCalledWith({ isDraft: true, site: 'SITE-001' });
-  });
-
-  it('deletes only the selected chef-owned draft batch in its site', async () => {
-    const deleteMany = jest.fn().mockResolvedValue({ deletedCount: 2 });
-    const service = createService({ deleteMany });
-    await expect(
-      service.deleteDraft(' MPR0001 ', 'chef-1', 'SITE-001'),
-    ).resolves.toEqual({ productionCode: 'MPR0001', deletedCount: 2 });
-    expect(deleteMany).toHaveBeenCalledWith({
-      productionCode: 'MPR0001',
-      createdBy: 'chef-1',
+    expect(find).toHaveBeenLastCalledWith({
+      draftStage: { $exists: false },
+      isDraft: true,
       site: 'SITE-001',
-      isDraft: true,
     });
   });
 
-  it('allows superadmin to delete drafts across chefs without including submitted menus', async () => {
-    const deleteMany = jest.fn().mockResolvedValue({ deletedCount: 1 });
-    const service = createService({ deleteMany });
-    await service.deleteDraft('MPR0001', 'admin-1', undefined, true);
-    expect(deleteMany).toHaveBeenCalledWith({
-      productionCode: 'MPR0001',
-      isDraft: true,
-    });
-  });
+  it.each([false, true])(
+    'deletes a shared draft within the actor scope (superadmin: %s)',
+    async (allChefs) => {
+      const draft = {
+        _id: 'anchor',
+        productionCode: 'MPR0001',
+        site: 'SITE-001',
+        createdBy: 'chef-a',
+      };
+      const find = jest
+        .fn()
+        .mockReturnValue(draftQuery([draft, { ...draft, _id: 'row' }]));
+      const deleteOne = jest.fn();
+      const service = createService({
+        find,
+        updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+        deleteMany: jest.fn(),
+        deleteOne,
+      });
+      await expect(
+        service.deleteDraft(
+          ' MPR0001 ',
+          'chef-b',
+          allChefs ? undefined : 'SITE-001',
+          allChefs,
+        ),
+      ).resolves.toEqual({ productionCode: 'MPR0001', deletedCount: 2 });
+      expect(find).toHaveBeenCalledWith({
+        productionCode: 'MPR0001',
+        isDraft: true,
+        ...(allChefs ? {} : { site: 'SITE-001' }),
+      });
+      expect(deleteOne).toHaveBeenCalledWith(
+        expect.objectContaining({ _id: 'anchor', isDraft: true }),
+      );
+    },
+  );
 
   it('rejects missing draft identity or code before deleting', async () => {
     const deleteMany = jest.fn();
@@ -730,7 +764,10 @@ describe('MenuProductionsService sales input', () => {
 
   it('reports a missing, submitted, or inaccessible draft without deleting it', async () => {
     const deleteMany = jest.fn().mockResolvedValue({ deletedCount: 0 });
-    const service = createService({ deleteMany });
+    const service = createService({
+      deleteMany,
+      find: jest.fn().mockReturnValue(draftQuery([])),
+    });
     await expect(
       service.deleteDraft('MPR0001', 'chef-1', 'SITE-001'),
     ).rejects.toThrow('Menu production draft not found.');
@@ -746,6 +783,7 @@ describe('MenuProductionsService sales input', () => {
     const service = new MenuProductionsService(
       {
         find: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue([]),
           sort: jest
             .fn()
             .mockReturnValue({ lean: jest.fn().mockResolvedValue(items) }),
@@ -768,12 +806,16 @@ describe('MenuProductionsService sales input', () => {
   it.each([false, true])(
     'preserves draft owner and site when replacing it (superadmin: %s)',
     async (allChefs) => {
-      const draft = { createdBy: 'chef-1', site: 'SITE-001' };
-      const findOne = jest
-        .fn()
-        .mockReturnValue({ lean: jest.fn().mockResolvedValue(draft) });
+      const draft = { _id: 'anchor', createdBy: 'chef-1', site: 'SITE-001' };
+      const find = jest.fn().mockReturnValue(draftQuery([draft]));
       const deleteMany = jest.fn().mockResolvedValue({ deletedCount: 1 });
-      const service = createService({ findOne, deleteMany });
+      const service = createService({
+        find,
+        deleteMany,
+        updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+        updateMany: jest.fn(),
+        deleteOne: jest.fn(),
+      });
       const createMany = jest
         .spyOn(service, 'createMany')
         .mockResolvedValue([]);
@@ -788,15 +830,15 @@ describe('MenuProductionsService sales input', () => {
       await service.replaceDraft(
         'MPR0001',
         [input],
-        allChefs ? 'admin-1' : 'chef-1',
+        allChefs ? 'admin-1' : 'chef-b',
         allChefs ? undefined : 'SITE-001',
         'admin-1',
         allChefs,
       );
-      expect(findOne).toHaveBeenCalledWith({
+      expect(find).toHaveBeenCalledWith({
         productionCode: 'MPR0001',
         isDraft: true,
-        ...(allChefs ? {} : { createdBy: 'chef-1', site: 'SITE-001' }),
+        ...(allChefs ? {} : { site: 'SITE-001' }),
       });
       expect(createMany).toHaveBeenCalledWith(
         [{ ...input, saveAsDraft: true }],
@@ -804,21 +846,24 @@ describe('MenuProductionsService sales input', () => {
         'SITE-001',
         'admin-1',
         1,
+        expect.objectContaining({
+          editor: allChefs ? 'admin-1' : 'chef-b',
+          rows: [draft],
+        }),
       );
-      expect(deleteMany).toHaveBeenCalledWith({
-        productionCode: 'MPR0001',
-        isDraft: true,
-        ...(allChefs ? {} : { createdBy: 'chef-1', site: 'SITE-001' }),
-      });
     },
   );
 
   it('keeps inaccessible drafts intact when replacement fails', async () => {
-    const findOne = jest
-      .fn()
-      .mockReturnValue({ lean: jest.fn().mockResolvedValue(null) });
+    const find = jest.fn().mockReturnValue(draftQuery([]));
     const deleteMany = jest.fn();
-    const service = createService({ findOne, deleteMany });
+    const service = createService({
+      find,
+      deleteMany,
+      updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+      updateMany: jest.fn(),
+      deleteOne: jest.fn(),
+    });
     await expect(
       service.replaceDraft('MPR0001', [], 'other-chef', 'SITE-001'),
     ).rejects.toThrow('Menu production draft not found.');
@@ -839,7 +884,7 @@ describe('MenuProductionsService sales input', () => {
           createdBy: 'chef-1',
         },
       ];
-      const lean = jest.fn().mockResolvedValue(submittedItems);
+      const query = draftQuery(submittedItems);
       const updateMany = jest.fn().mockResolvedValue({ matchedCount: 1 });
       const notifications = {
         createHierarchicalNotification: jest.fn().mockResolvedValue(undefined),
@@ -848,7 +893,11 @@ describe('MenuProductionsService sales input', () => {
         notifyMenuProductionsSubmitted: jest.fn().mockResolvedValue(undefined),
       };
       const service = new MenuProductionsService(
-        { updateMany, find: jest.fn().mockReturnValue({ lean }) } as never,
+        {
+          updateMany,
+          updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+          find: jest.fn().mockReturnValue(query),
+        } as never,
         {} as never,
         {} as never,
         {} as never,
@@ -859,7 +908,7 @@ describe('MenuProductionsService sales input', () => {
 
       await service.submitDraftBatch(
         'MPR0038',
-        allChefs ? 'admin-1' : 'chef-1',
+        allChefs ? 'admin-1' : 'chef-b',
         'SITE-001',
         allChefs,
       );
@@ -867,7 +916,7 @@ describe('MenuProductionsService sales input', () => {
       expect(updateMany).toHaveBeenCalledWith(
         {
           productionCode: 'MPR0038',
-          ...(allChefs ? {} : { createdBy: 'chef-1' }),
+          _id: { $ne: 'menu-1' },
           isDraft: true,
           site: 'SITE-001',
         },
@@ -876,6 +925,7 @@ describe('MenuProductionsService sales input', () => {
             isDraft: false,
             salesApprovalStatus: 'pending',
             submittedAt: expect.any(Date) as Date,
+            submittedBy: allChefs ? 'admin-1' : 'chef-b',
           },
         },
       );
@@ -891,9 +941,7 @@ describe('MenuProductionsService sales input', () => {
       ingredientVendors: [],
     };
     const model = {
-      find: jest
-        .fn()
-        .mockReturnValue({ lean: jest.fn().mockResolvedValue([draft]) }),
+      find: jest.fn().mockReturnValue(draftQuery([draft])),
       updateMany: jest.fn(),
     };
     const recipes = {
@@ -938,6 +986,7 @@ describe('MenuProductionsService sales input', () => {
   it('does not submit a production draft without Group By', async () => {
     const model = {
       find: jest.fn().mockReturnValue({
+        sort: jest.fn().mockReturnThis(),
         lean: jest.fn().mockResolvedValue([
           {
             recipeId: '507f1f77bcf86cd799439011',

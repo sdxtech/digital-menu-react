@@ -33,7 +33,7 @@ import { RejectRecipeDto } from './dto/reject-recipe.dto';
 import { ResubmitRecipeDto } from './dto/resubmit-recipe.dto';
 import { SetRecipeActiveDto } from './dto/set-recipe-active.dto';
 import { UpdateRecipePhotoDto } from './dto/update-recipe-photo.dto';
-import { UpdateRecipeDto } from './dto/update-recipe.dto';
+import { DraftRevisionDto, UpdateRecipeDto } from './dto/update-recipe.dto';
 import { UpdateRecipeSettingsDto } from './dto/update-recipe-settings.dto';
 import { RecipesService } from './recipes.service';
 
@@ -148,8 +148,16 @@ export class RecipesController {
 
   @Patch(':id/submit-draft')
   @Roles(AppRole.Chef, AppRole.CorporateChef, AppRole.Superadmin)
-  submitDraft(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.recipes.submitDraft(id, this.buildActor(req));
+  submitDraft(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() revision: DraftRevisionDto = {},
+  ) {
+    return this.recipes.submitDraft(
+      id,
+      this.buildActor(req),
+      ...(revision.expectedUpdatedAt ? [revision.expectedUpdatedAt] : []),
+    );
   }
 
   @Patch(':id/active')

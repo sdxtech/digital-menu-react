@@ -1,3 +1,4 @@
+import RecipeDraftAudit, { type RecipeDraftAttribution } from '../components/RecipeDraftAudit'
 import LoadingIndicator from '../components/LoadingIndicator'
 import LoadingTableBody from '../components/LoadingTableBody'
 import PageHeading from '../components/PageHeading'
@@ -20,7 +21,7 @@ import { useRecipeIngredientVendors } from '../lib/use-recipe-ingredient-vendors
 
 const ITEMS_PER_PAGE = 10
 
-type Recipe = {
+type Recipe = RecipeDraftAttribution & {
   cookingMethod?: string[]
   targetFoodCostPercentage?: number
   foodCostRecipe?: number
@@ -602,6 +603,7 @@ const UnitManagerRecipeDataPage = ({
                 {updatedByLabel} |{' '}
                 {formatTimestamp(selectedRecipe.updatedAt ?? selectedRecipe.createdAt)}
               </p>
+              <RecipeDraftAudit recipe={selectedRecipe} />
             </div>
           </div>
         </div>

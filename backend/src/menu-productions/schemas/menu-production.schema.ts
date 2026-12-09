@@ -49,6 +49,11 @@ export type MenuProductionIngredientVendor = {
   ingredientCost?: number;
 };
 
+export type DraftBatchChange =
+  | { kind: 'delete' }
+  | { kind: 'replace'; stage: string }
+  | { kind: 'submit'; fields: Partial<MenuProduction> };
+
 @Schema({ timestamps: true })
 export class MenuProduction {
   @Prop({ type: Number })
@@ -207,6 +212,15 @@ export class MenuProduction {
   @Prop({ type: Boolean, default: false, index: true })
   isDraft: boolean;
 
+  @Prop({ type: String, index: true, sparse: true })
+  draftStage?: string;
+
+  @Prop({ type: String })
+  draftStageSource?: string;
+
+  @Prop({ type: Object })
+  draftBatchChange?: DraftBatchChange;
+
   @Prop({ type: Number, min: 0 })
   draftRowIndex?: number;
 
@@ -278,6 +292,15 @@ export class MenuProduction {
   @Prop({ type: String, trim: true })
   storeCancellationReason?: string;
 
+  @Prop({ type: String })
+  lastEditedBy?: string;
+
+  @Prop({ type: Date })
+  lastEditedAt?: Date;
+
+  @Prop({ type: String })
+  submittedBy?: string;
+
   @Prop({ type: String, index: true })
   createdBy?: string;
 }
@@ -285,3 +308,4 @@ export class MenuProduction {
 export const MenuProductionSchema =
   SchemaFactory.createForClass(MenuProduction);
 MenuProductionSchema.index({ createdAt: -1 });
+MenuProductionSchema.index({ 'draftBatchChange.kind': 1 }, { sparse: true });

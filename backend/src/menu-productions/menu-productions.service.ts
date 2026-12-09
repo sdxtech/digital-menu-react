@@ -1,3 +1,4 @@
+import { sameDraftValue } from '../common/draft-value';
 import {
   productionBatchPagePipeline,
   type ProductionBatchPage,
@@ -42,6 +43,7 @@ import {
   ApprovalStatus,
   MenuProduction,
   MenuProductionDocument,
+  type DraftBatchChange,
   MenuProductionIngredientVendor,
   MenuProductionGroupSale,
   StoreRequestStatus,
@@ -98,6 +100,9 @@ type StoreRequestMenu = {
   id: string;
   site?: string;
   productionCode?: string;
+  createdByName?: string;
+  lastEditedByName?: string;
+  lastEditedAt?: Date;
   submittedByName?: string;
   reviewedBy?: string;
   submittedAt?: string;
@@ -777,7 +782,9 @@ export class MenuProductionsService implements OnModuleInit {
       salesApprovalStatus: 'pending',
       ...finance,
       isDraft,
-      ...(isDraft ? {} : { submittedAt: new Date() }),
+      ...(isDraft
+        ? {}
+        : { submittedAt: new Date(), submittedBy: assistedBy || createdBy }),
       storeRequestStatus: 'not-requested',
       createdBy,
       unitManagerId: normalizedUnitManagerId,
@@ -796,6 +803,12 @@ export class MenuProductionsService implements OnModuleInit {
     site?: string,
     assistedBy?: string,
     costCalculationVersion = 2,
+    replacement?: {
+      stage: string;
+      sourceId: string;
+      editor: string;
+      rows: MenuProduction[];
+    },
   ) {
     if (!inputs.length) return [];
     const normalizedInputs = inputs.map((input) => ({
@@ -880,7 +893,9 @@ export class MenuProductionsService implements OnModuleInit {
           ...finance,
           isDraft: saveAsDraft,
           ...(saveAsDraft ? { draftRowIndex: rowIndex } : {}),
-          ...(submittedAt ? { submittedAt } : {}),
+          ...(submittedAt
+            ? { submittedAt, submittedBy: assistedBy || createdBy }
+            : {}),
           storeRequestStatus: 'not-requested',
           createdBy,
           unitManagerId: this.normalizeOptionalUserId(
@@ -893,10 +908,46 @@ export class MenuProductionsService implements OnModuleInit {
       }),
     );
 
-    // ðŸš€ Write the records to the database first
-    const createdDocs = await this.menuProductionModel.insertMany(payload, {
-      ordered: false,
-    });
+    const rows = replacement?.rows;
+    const previous = rows?.[0];
+    const editableFields = [
+      'recipeId',
+      'group',
+      'clientId',
+      'clientName',
+      'portion',
+      'productionDate',
+      'unitManagerId',
+      'ingredientVendors',
+    ] as const;
+    const changed =
+      rows &&
+      (rows.length !== payload.length ||
+        payload.some((row, index) =>
+          editableFields.some(
+            (field) => !sameDraftValue(row[field], rows[index]?.[field]),
+          ),
+        ));
+    const audit =
+      changed && replacement
+        ? { lastEditedBy: replacement.editor, lastEditedAt: new Date() }
+        : previous
+          ? {
+              lastEditedBy: previous.lastEditedBy,
+              lastEditedAt: previous.lastEditedAt,
+            }
+          : {};
+    const createdDocs = await this.menuProductionModel.insertMany(
+      replacement
+        ? payload.map((row) => ({
+            ...row,
+            ...audit,
+            draftStage: replacement.stage,
+            draftStageSource: replacement.sourceId,
+          }))
+        : payload,
+      { ordered: Boolean(replacement) },
+    );
 
     if (createdDocs.length > 0 && !saveAsDraft) {
       this.dispatchMenuProductionSubmissionNotifications(createdDocs);
@@ -912,14 +963,15 @@ export class MenuProductionsService implements OnModuleInit {
     query: ListMenuProductionsQueryDto = {},
   ) {
     const chefId = createdBy?.trim();
-    if (!allChefs && !chefId) {
+    if (!chefId || (!allChefs && !site?.trim())) {
       throw new BadRequestException(
         'Chef identity is required to load menu production drafts.',
       );
     }
 
+    await this.resumeDraftChanges(site);
     const filter = this.withSiteFilter(
-      { isDraft: true, ...(allChefs ? {} : { createdBy: chefId }) },
+      { isDraft: true, draftStage: { $exists: false } },
       site,
     );
     const paginated = Boolean(query.page || query.limit);
@@ -960,7 +1012,11 @@ export class MenuProductionsService implements OnModuleInit {
 
   async syncDraftCosts() {
     const drafts = await this.menuProductionModel
-      .find({ isDraft: true })
+      .find({
+        isDraft: true,
+        draftStage: { $exists: false },
+        draftBatchChange: { $exists: false },
+      })
       .lean();
     const recipeIds = Array.from(
       new Set(
@@ -1095,6 +1151,134 @@ export class MenuProductionsService implements OnModuleInit {
     return { scannedDrafts: drafts.length, updatedDrafts, skippedDrafts };
   }
 
+  private async loadDraftBatch(code: string, site?: string) {
+    const filter = this.withSiteFilter(
+      { productionCode: code, isDraft: true },
+      site,
+    );
+    const rows = await this.menuProductionModel
+      .find(filter)
+      .sort({ draftRowIndex: 1, _id: 1 })
+      .lean();
+    if (!rows.length || rows.some((row) => row.draftStage))
+      throw new NotFoundException('Menu production draft not found.');
+    const first = rows[0];
+    if (first.draftBatchChange) {
+      await this.finishDraftChange(first, first.draftBatchChange);
+      throw new ConflictException('Draft changed. Refresh the list.');
+    }
+    return rows;
+  }
+
+  // The first row is retired last. Its atomic claim serializes operations across API instances.
+  private async commitDraftChange(
+    first: MenuProduction & { _id: Types.ObjectId; __v?: number },
+    change: DraftBatchChange,
+  ) {
+    const claim = await this.menuProductionModel.updateOne(
+      {
+        _id: first._id,
+        site: first.site,
+        isDraft: true,
+        __v: first.__v ?? { $exists: false },
+        draftBatchChange: { $exists: false },
+      },
+      { $set: { draftBatchChange: change } },
+    );
+    if (!claim.modifiedCount) {
+      if (change.kind === 'replace')
+        await this.menuProductionModel.deleteMany({ draftStage: change.stage });
+      throw new ConflictException('Draft changed. Refresh the list.');
+    }
+    await this.finishDraftChange(first, change);
+  }
+
+  private async resumeDraftChanges(site?: string) {
+    // A process can exit between staging and claiming. Fence its version before reclaiming its rows.
+    const cutoff = Types.ObjectId.createFromTime(
+      Math.floor(Date.now() / 1000) - 86400,
+    ).toString();
+    const pending = await this.menuProductionModel
+      .find(
+        this.withSiteFilter(
+          {
+            isDraft: true,
+            $or: [
+              { 'draftBatchChange.kind': { $exists: true } },
+              { draftStage: { $type: 'string', $lt: cutoff } },
+            ],
+          },
+          site,
+        ),
+      )
+      .lean();
+    const abandoned = new Map<string, string>();
+    for (const row of pending) {
+      if (row.draftBatchChange)
+        await this.finishDraftChange(row, row.draftBatchChange);
+      if (row.draftStage && row.draftStageSource)
+        abandoned.set(row.draftStage, row.draftStageSource);
+    }
+    for (const [stage, source] of abandoned) {
+      await this.menuProductionModel.updateOne(
+        { _id: source, isDraft: true, draftBatchChange: { $exists: false } },
+        { $inc: { __v: 1 } },
+      );
+      const committed = await this.menuProductionModel.exists({
+        _id: source,
+        'draftBatchChange.stage': stage,
+      });
+      if (!committed)
+        await this.menuProductionModel.deleteMany({ draftStage: stage });
+    }
+  }
+
+  // Every step is idempotent so a retry can finish a claimed batch after a process interruption.
+  private async finishDraftChange(
+    first: MenuProduction & { _id: Types.ObjectId },
+    change: DraftBatchChange,
+  ) {
+    const others = {
+      site: first.site,
+      productionCode: first.productionCode,
+      isDraft: true,
+      _id: { $ne: first._id },
+    };
+    const anchor = {
+      _id: first._id,
+      isDraft: true,
+      draftBatchChange: { $exists: true },
+    };
+    if (change.kind === 'submit') {
+      await this.menuProductionModel.updateMany(others, {
+        $set: change.fields,
+      });
+      const completed = await this.menuProductionModel.updateOne(anchor, {
+        $set: change.fields,
+        $unset: { draftBatchChange: 1 },
+      });
+      if (completed.modifiedCount) {
+        const records = await this.menuProductionModel
+          .find({
+            site: first.site,
+            productionCode: first.productionCode,
+            isDraft: false,
+          })
+          .lean();
+        this.dispatchMenuProductionSubmissionNotifications(records);
+      }
+    } else {
+      await this.menuProductionModel.deleteMany(others);
+      if (change.kind === 'replace') {
+        await this.menuProductionModel.updateMany(
+          { draftStage: change.stage },
+          { $unset: { draftStage: 1, draftStageSource: 1 } },
+        );
+      }
+      await this.menuProductionModel.deleteOne(anchor);
+    }
+  }
+
   async deleteDraft(
     productionCode: string,
     createdBy?: string,
@@ -1103,27 +1287,13 @@ export class MenuProductionsService implements OnModuleInit {
   ) {
     const normalizedCode = productionCode?.trim();
     const chefId = createdBy?.trim();
-    if (!normalizedCode || (!allChefs && !chefId)) {
+    if (!normalizedCode || !chefId || (!allChefs && !site?.trim())) {
       throw new BadRequestException('Menu production draft is invalid.');
     }
 
-    const result = await this.menuProductionModel.deleteMany(
-      this.withSiteFilter(
-        {
-          productionCode: normalizedCode,
-          isDraft: true,
-          ...(allChefs ? {} : { createdBy: chefId }),
-        },
-        site,
-      ),
-    );
-    if (!result.deletedCount) {
-      throw new NotFoundException('Menu production draft not found.');
-    }
-    return {
-      productionCode: normalizedCode,
-      deletedCount: result.deletedCount,
-    };
+    const rows = await this.loadDraftBatch(normalizedCode, site);
+    await this.commitDraftChange(rows[0], { kind: 'delete' });
+    return { productionCode: normalizedCode, deletedCount: rows.length };
   }
 
   async replaceDraft(
@@ -1136,38 +1306,38 @@ export class MenuProductionsService implements OnModuleInit {
   ) {
     const normalizedCode = productionCode?.trim();
     const chefId = createdBy?.trim();
-    if (!normalizedCode || (!allChefs && !chefId)) {
+    if (!normalizedCode || !chefId || (!allChefs && !site?.trim())) {
       throw new BadRequestException('Menu production draft is invalid.');
     }
 
-    const draftFilter = this.withSiteFilter(
-      {
-        productionCode: normalizedCode,
-        isDraft: true,
-        ...(allChefs ? {} : { createdBy: chefId }),
-      },
-      site,
-    );
-    const existingDraft = await this.menuProductionModel
-      .findOne(draftFilter)
-      .lean();
-    if (!existingDraft) {
-      throw new NotFoundException('Menu production draft not found.');
-    }
-
-    if (!existingDraft.createdBy || !inputs.length) {
+    const rows = await this.loadDraftBatch(normalizedCode, site);
+    const original = rows[0];
+    if (!original.createdBy || !inputs.length)
       throw new BadRequestException('Menu production draft is invalid.');
-    }
-
+    const stage = new Types.ObjectId().toString();
+    // Prepare all rows before claiming the original. Incomplete or losing writes stay invisible.
     const created = await this.createMany(
-      inputs.map((input) => ({ ...input, saveAsDraft: true })),
-      existingDraft.createdBy,
-      existingDraft.site,
+      inputs.map((input) => ({
+        ...input,
+        unitManagerId: input.unitManagerId ?? original.unitManagerId,
+        saveAsDraft: true,
+      })),
+      original.createdBy,
+      original.site,
       assistedBy,
-      existingDraft.costCalculationVersion ?? 1,
-    );
-    await this.menuProductionModel.deleteMany(draftFilter);
-    return created;
+      original.costCalculationVersion ?? 1,
+      { stage, sourceId: String(original._id), editor: chefId, rows },
+    ).catch(async (error: unknown) => {
+      await this.menuProductionModel.deleteMany({ draftStage: stage });
+      throw error;
+    });
+    await this.commitDraftChange(original, { kind: 'replace', stage });
+    return created.map((row) => {
+      const item = row.toObject<MenuProduction & { _id: Types.ObjectId }>();
+      delete item.draftStage;
+      delete item.draftStageSource;
+      return item;
+    });
   }
 
   async submitDraftBatch(
@@ -1178,19 +1348,11 @@ export class MenuProductionsService implements OnModuleInit {
   ) {
     const normalizedCode = productionCode?.trim();
     const chefId = createdBy?.trim();
-    if (!normalizedCode || (!allChefs && !chefId)) {
+    if (!normalizedCode || !chefId || (!allChefs && !site?.trim())) {
       throw new BadRequestException('Menu production draft is invalid.');
     }
 
-    const draftFilter = this.withSiteFilter(
-      {
-        productionCode: normalizedCode,
-        isDraft: true,
-        ...(allChefs ? {} : { createdBy: chefId }),
-      },
-      site,
-    );
-    const drafts = await this.menuProductionModel.find(draftFilter).lean();
+    const drafts = await this.loadDraftBatch(normalizedCode, site);
     if (drafts.some((draft) => !draft.group?.trim())) {
       throw new BadRequestException('Group By is required for every menu.');
     }
@@ -1226,26 +1388,24 @@ export class MenuProductionsService implements OnModuleInit {
       }
     }
     const finance = await this.financeSnapshot(
-      this.requireSite(drafts[0]?.site ?? site),
+      this.requireSite(drafts[0].site ?? site),
     );
-    const result = await this.menuProductionModel.updateMany(draftFilter, {
-      $set: {
+    await this.commitDraftChange(drafts[0], {
+      kind: 'submit',
+      fields: {
         isDraft: false,
+        submittedBy: chefId,
         submittedAt: new Date(),
         salesApprovalStatus: 'pending',
         ...finance,
       },
     });
-    if (!result.matchedCount) {
-      throw new NotFoundException('Menu production draft not found.');
-    }
-
     const submitted = await this.menuProductionModel
-      .find(this.withSiteFilter({ ...draftFilter, isDraft: false }, site))
+      .find({
+        _id: { $in: drafts.map((draft) => draft._id) },
+        isDraft: false,
+      })
       .lean();
-    if (submitted.length > 0) {
-      this.dispatchMenuProductionSubmissionNotifications(submitted);
-    }
     return submitted;
   }
 
@@ -4038,7 +4198,11 @@ export class MenuProductionsService implements OnModuleInit {
     const creatorIds = Array.from(
       new Set(
         items
-          .map((item) => String(item.createdBy ?? '').trim())
+          .flatMap((item) => [
+            item.createdBy,
+            item.lastEditedBy,
+            item.submittedBy,
+          ])
           .filter((value): value is string => Boolean(value)),
       ),
     );
@@ -4188,9 +4352,9 @@ export class MenuProductionsService implements OnModuleInit {
         storedEstimatedCostPerPax >= 0
           ? storedEstimatedCostPerPax
           : undefined;
-      const submittedById = String(menu.createdBy ?? '').trim();
+      const submittedById = String(menu.submittedBy ?? '').trim();
       const submittedByName = submittedById
-        ? creatorNameById.get(submittedById)
+        ? (creatorNameById.get(submittedById) ?? submittedById)
         : undefined;
       const resolvedRecipeId =
         menuRecipeId ??
@@ -4432,6 +4596,11 @@ export class MenuProductionsService implements OnModuleInit {
         productionCode: this.normalizeOptionalProductionCode(
           String(menu.productionCode ?? ''),
         ),
+        createdByName:
+          creatorNameById.get(menu.createdBy ?? '') ?? menu.createdBy,
+        lastEditedByName:
+          creatorNameById.get(menu.lastEditedBy ?? '') ?? menu.lastEditedBy,
+        lastEditedAt: menu.lastEditedAt,
         submittedByName,
         reviewedBy,
         submittedAt: menu.submittedAt
