@@ -1,3 +1,4 @@
+import { ExportCaptchaGuard } from '../auth/guards/export-captcha.guard';
 import {
   Body,
   ForbiddenException,
@@ -31,7 +32,14 @@ const RECIPE_EXPORT_ROLES = [
 export class ExportsController {
   constructor(private readonly exportsService: ExportsService) {}
 
+  @Post('verify')
+  @UseGuards(ExportCaptchaGuard)
+  verifyExport() {
+    return { verified: true };
+  }
+
   @Post('recipes')
+  @UseGuards(ExportCaptchaGuard)
   @Roles(...RECIPE_EXPORT_ROLES)
   exportRecipes(
     @Req() req: AuthenticatedRequest,
@@ -63,6 +71,7 @@ export class ExportsController {
   }
 
   @Get('recipes/:jobId/download')
+  @UseGuards(ExportCaptchaGuard)
   @Roles(...RECIPE_EXPORT_ROLES)
   recipeDownload(
     @Req() req: AuthenticatedRequest,
@@ -87,6 +96,7 @@ export class ExportsController {
   }
 
   @Post('products')
+  @UseGuards(ExportCaptchaGuard)
   @Roles(AppRole.Superadmin)
   exportProducts(@Req() req: AuthenticatedRequest) {
     return this.exportsService.enqueueProducts(

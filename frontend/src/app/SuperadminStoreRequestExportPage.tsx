@@ -1,3 +1,4 @@
+import { requestCaptcha } from '../lib/turnstile'
 import type { SummaryPrintMenu } from '../lib/ingredient-summary-print'
 import { productionQuantityExportCells } from '../lib/production-quantity-export'
 import PageHeading from '../components/PageHeading'
@@ -342,11 +343,16 @@ const SuperadminStoreRequestExportPage = () => {
         params.set('endDate', endDate)
       }
 
+      const { chooseSummaryExportFormat } = await import('../lib/ingredient-summary-print')
+      const format = await chooseSummaryExportFormat()
+      if (format === 'cancel') return
+      const captchaToken = await requestCaptcha('export')
+      if (!captchaToken) return
       const data = await apiFetch<{ items: StoreRequestGroup[] }>(
         `/superadmin/store-requests/export${
           params.toString() ? `?${params.toString()}` : ''
         }`,
-        undefined,
+        { headers: { 'X-Turnstile-Token': captchaToken } },
         accessToken,
       )
 
@@ -620,7 +626,7 @@ const SuperadminStoreRequestExportPage = () => {
       const exported = await downloadSpreadsheet(filename, [
         { name: 'Store Requests', rows },
         { name: 'Estimated Costs', rows: estimatedCostRows },
-      ], { name: 'Ingredient Summary', rows: buildIngredientSummaryExportRows(groups, true) }, undefined, groups)
+      ], { name: 'Ingredient Summary', rows: buildIngredientSummaryExportRows(groups, true) }, format, groups, true)
 
       if (!exported) return
       setInfoMessage(

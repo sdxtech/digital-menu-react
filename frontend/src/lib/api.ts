@@ -160,7 +160,7 @@ export const apiFetch = async <T>(
   if (!response.ok) {
     // 🌟 INTERCEPT 503 SERVICE UNAVAILABLE (MAINTENANCE MODE)
     if (response.status === 503 && typeof window !== 'undefined' &&
-      (await response.clone().json().catch(() => null) as { code?: string } | null)?.code !== 'OTP_UNAVAILABLE') {
+      !['OTP_UNAVAILABLE', 'CAPTCHA_UNAVAILABLE'].includes((await response.clone().json().catch(() => null) as { code?: string } | null)?.code ?? '')) {
       window.dispatchEvent(new Event('maintenance-mode-active'))
     }
 
@@ -192,5 +192,5 @@ export const apiFetch = async <T>(
   return (await (responseType === 'blob' ? response.blob() : response.json())) as T
 }
 
-export const apiFetchBlob = (path: string, accessToken: string) =>
-  apiFetch<Blob>(path, undefined, accessToken, true, 'blob')
+export const apiFetchBlob = (path: string, accessToken: string, options?: RequestInit) =>
+  apiFetch<Blob>(path, options, accessToken, true, 'blob')

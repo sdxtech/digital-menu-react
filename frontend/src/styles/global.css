@@ -88,6 +88,34 @@ body {
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
 }
 
+.turnstile-dialog {
+  width: 360px;
+  max-width: calc(100vw - 24px);
+  margin: auto;
+}
+
+.turnstile-dialog::backdrop {
+  background: rgb(15 23 42 / 35%);
+}
+
+.recaptcha-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .turnstile-dialog,
+  .turnstile-dialog::backdrop {
+    animation: turnstile-dialog-appear 160ms ease-out;
+  }
+}
+
+@keyframes turnstile-dialog-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 @keyframes fade-up {
   from {
     opacity: 0;

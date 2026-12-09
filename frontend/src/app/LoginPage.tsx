@@ -1,3 +1,4 @@
+import { requestCaptcha } from '../lib/turnstile'
 import { apiFetch, ApiError } from '../lib/api'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -49,7 +50,9 @@ const LoginPage = () => {
     setBusy(true)
     try {
       if (!challenge) {
-        const next = await apiFetch<LoginChallenge | AuthTokens>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password: formState.password }) })
+        const captchaToken = await requestCaptcha('login')
+        if (!captchaToken) return
+        const next = await apiFetch<LoginChallenge | AuthTokens>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password: formState.password, captchaToken }) })
         if ('accessToken' in next) {
           const nextUser = await completeLogin(next, rememberMe)
           navigate(rolePathFor(nextUser.role), { replace: true })
