@@ -1,3 +1,5 @@
+import { TurnstileService } from './turnstile.service';
+import { ExportCaptchaGuard } from './guards/export-captcha.guard';
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
@@ -39,6 +41,8 @@ import { EulaStorageModule } from '../eula/eula-storage.module';
   ],
   controllers: [AuthController],
   providers: [
+    TurnstileService,
+    ExportCaptchaGuard,
     AuthService,
     LoginOtpService,
     JwtStrategy,
@@ -46,6 +50,12 @@ import { EulaStorageModule } from '../eula/eula-storage.module';
     RolesGuard,
     AuthThrottleGuard,
   ],
-  exports: [JwtAuthGuard, RolesGuard, JwtModule],
+  exports: [
+    TurnstileService,
+    ExportCaptchaGuard,
+    JwtAuthGuard,
+    RolesGuard,
+    JwtModule,
+  ],
 })
 export class AuthModule {}

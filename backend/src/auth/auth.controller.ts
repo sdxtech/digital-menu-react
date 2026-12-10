@@ -15,6 +15,7 @@ import {
 import { SetMetadata } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'crypto';
+import { TurnstileService } from './turnstile.service';
 import { AuthService } from './auth.service';
 import { AllowPendingEula } from './decorators/allow-pending-eula.decorator';
 import { AppRole } from './roles.constants';
@@ -49,6 +50,7 @@ export class AuthController {
     private readonly config: ConfigService,
     private readonly mail: MailService,
     private readonly sites: SitesService,
+    private readonly turnstile: TurnstileService,
   ) {}
 
   @UseFilters(OtpRateLimitFilter)
@@ -68,6 +70,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
+    await this.turnstile.verify(dto.captchaToken, 'login');
     const result = await this.auth.login(
       dto.email,
       dto.password,

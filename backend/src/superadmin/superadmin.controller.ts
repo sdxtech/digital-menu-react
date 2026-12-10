@@ -1,3 +1,4 @@
+import { ExportCaptchaGuard } from '../auth/guards/export-captcha.guard';
 import {
   BadRequestException,
   Body,
@@ -53,6 +54,7 @@ export class SuperadminController {
   }
 
   @Get('store-requests/export')
+  @UseGuards(ExportCaptchaGuard)
   @Roles(AppRole.Superadmin)
   async exportStoreRequests(@Query() query: ExportStoreRequestsQueryDto) {
     const selectedSites = Array.from(

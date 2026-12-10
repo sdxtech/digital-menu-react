@@ -1,3 +1,4 @@
+import { setExportAccessToken } from './turnstile'
 import {
   createContext,
   useCallback,
@@ -346,6 +347,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       return nextUser
     })
   }, [])
+
+  useEffect(() => {
+    setExportAccessToken(accessToken)
+    return () => setExportAccessToken(null)
+  }, [accessToken])
 
   const value = useMemo(
     () => ({

@@ -98,7 +98,7 @@ const OpeningInventory = ({ site, accessToken, onSaved, additional = false }: Pr
                 name: 'Opening Inventory',
                 rows: [['Kode Item', 'Satuan', 'Jumlah Stok Awal']],
               },
-            ])
+            ], undefined, undefined, undefined, true)
           }
           className="rounded-md border border-border px-4 py-2 text-sm font-semibold disabled:opacity-50"
         >
