@@ -26,7 +26,7 @@ import { RecipeStatusBadge, RecipeApprovalStatusBadge } from '../components/Reci
 import ChefMenuCycle from './ChefMenuCycle'
 import ChefCreateMenu, { type BaseRecipe } from './ChefCreateMenu'
 import { useSearchParams } from 'react-router-dom'
-import { apiFetch } from '../lib/api'
+import { apiFetch, apiFetchBlob } from '../lib/api'
 import { syncSharedCosts } from '../lib/sync-shared-costs'
 import { useAuth } from '../lib/auth'
 import { useRecipeSiteOptions } from '../lib/use-recipe-site-options'
@@ -1639,6 +1639,32 @@ const SuperadminMenuManagementPage = () => {
   const [rawMaterialMeta, setRawMaterialMeta] = useState<TableMeta>(emptyMeta)
   const [rawMaterialSearchInput, setRawMaterialSearchInput] = useState('')
   const [rawMaterialSearch, setRawMaterialSearch] = useState('')
+  const [rawMaterialExporting, setRawMaterialExporting] = useState(false)
+  const [rawMaterialExportError, setRawMaterialExportError] = useState('')
+  const [rawMaterialActionsOpen, setRawMaterialActionsOpen] = useState(false)
+  const rawMaterialActionsRef = useRef<HTMLDivElement>(null)
+  const rawMaterialActionsButtonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!rawMaterialActionsOpen) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rawMaterialActionsRef.current?.contains(event.target)) {
+        setRawMaterialActionsOpen(false)
+      }
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setRawMaterialActionsOpen(false)
+        rawMaterialActionsButtonRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [rawMaterialActionsOpen])
   const [rawMaterialModalOpen, setRawMaterialModalOpen] = useState(false)
   const [rawMaterialUnitOptions, setRawMaterialUnitOptions] = useState<string[]>([])
   const [rawMaterialUnitsLoading, setRawMaterialUnitsLoading] = useState(false)
@@ -2146,6 +2172,32 @@ const SuperadminMenuManagementPage = () => {
   const applyCategorySearch = () => {
     setCategorySearch(categorySearchInput.trim())
     setCategoryMeta((prev) => ({ ...prev, page: 1 }))
+  }
+
+  const exportRawMaterials = async () => {
+    if (!accessToken || rawMaterialExporting) return
+    setRawMaterialExporting(true)
+    setRawMaterialExportError('')
+    try {
+      const params = new URLSearchParams()
+      if (rawMaterialSearch) params.set('search', rawMaterialSearch)
+      const blob = await apiFetchBlob(`/raw-materials/export?${params.toString()}`, accessToken)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      try {
+        link.href = url
+        link.download = 'raw-materials.xlsx'
+        document.body.appendChild(link)
+        link.click()
+      } finally {
+        link.remove()
+        URL.revokeObjectURL(url)
+      }
+    } catch (error) {
+      setRawMaterialExportError(error instanceof Error ? error.message : 'Failed to export raw materials.')
+    } finally {
+      setRawMaterialExporting(false)
+    }
   }
 
   const applyRawMaterialSearch = () => {
@@ -4147,7 +4199,44 @@ const SuperadminMenuManagementPage = () => {
             <div>
               <h2 className="text-lg font-semibold">Raw Material Data</h2>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div
+              ref={rawMaterialActionsRef}
+              className="relative"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setRawMaterialActionsOpen(false)
+              }}
+            >
+              <button
+                ref={rawMaterialActionsButtonRef}
+                type="button"
+                aria-expanded={rawMaterialActionsOpen}
+                aria-controls="raw-material-actions"
+                onClick={() => setRawMaterialActionsOpen((open) => !open)}
+                className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white"
+              >
+                Action
+                <i className={`bi ${rawMaterialActionsOpen ? 'bi-chevron-up' : 'bi-chevron-down'}`} aria-hidden="true" />
+              </button>
+              {rawMaterialActionsOpen ? (
+              <div
+                id="raw-material-actions"
+                className="absolute right-0 top-full z-30 mt-2 flex w-48 flex-col gap-2 rounded-md border border-border bg-surface p-2 shadow-lg [&>button]:w-full [&>button]:justify-start"
+                onClick={(event) => {
+                  if (event.target instanceof Element && event.target.closest('button:not(:disabled)')) {
+                    setRawMaterialActionsOpen(false)
+                    rawMaterialActionsButtonRef.current?.focus()
+                  }
+                }}
+              >
+              <button
+                type="button"
+                onClick={exportRawMaterials}
+                disabled={!accessToken || rawMaterialExporting || rawMaterialMeta.loading || rawMaterialMeta.total === 0}
+                className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <i className="bi bi-download text-base" aria-hidden="true" />
+                {rawMaterialExporting ? 'Exporting…' : 'Export Excel'}
+              </button>
               <ActionButton
                 action="update"
                 onClick={openRawMaterialPriceUploadModal}
@@ -4170,6 +4259,8 @@ const SuperadminMenuManagementPage = () => {
                   <span>Input</span>
                 </span>
               </button>
+              </div>
+              ) : null}
             </div>
           </div>
 
@@ -4339,6 +4430,11 @@ const SuperadminMenuManagementPage = () => {
           {rawMaterialMessage ? (
             <p className="px-5 pb-2 text-xs font-medium text-primary">
               {rawMaterialMessage}
+            </p>
+          ) : null}
+          {rawMaterialExportError ? (
+            <p role="alert" className="px-5 pb-2 text-xs font-medium text-red-600">
+              {rawMaterialExportError}
             </p>
           ) : null}
           {rawMaterialMeta.error && rawMaterials.length > 0 ? (
