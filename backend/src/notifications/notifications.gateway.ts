@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
 import type { JwtPayload } from '../auth/types/jwt-payload.type';
 import { parseCorsOrigins } from '../common/cors.utils';
+import { EulaService } from '../eula/eula.service';
 
 @WebSocketGateway({
   namespace: '/ws',
@@ -28,6 +29,7 @@ export class NotificationsGateway implements OnGatewayConnection {
   constructor(
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly eula: EulaService,
   ) {
     this.allowedOrigins = parseCorsOrigins(
       this.config.getOrThrow<string>('CORS_ORIGIN'),
@@ -35,7 +37,12 @@ export class NotificationsGateway implements OnGatewayConnection {
   }
 
   emitToUser(userId: string, event: string, payload: unknown) {
-    this.server.to(`user:${userId}`).emit(event, payload);
+    void this.eula
+      .canReceiveEvents(userId)
+      .then((allowed) => {
+        if (allowed) this.server.to(`user:${userId}`).emit(event, payload);
+      })
+      .catch(() => this.logger.error('Unable to deliver WebSocket event.'));
   }
 
   async handleConnection(client: Socket) {
@@ -56,6 +63,7 @@ export class NotificationsGateway implements OnGatewayConnection {
 
     try {
       const payload = this.jwt.verify<JwtPayload>(token);
+      await this.eula.requireAcceptance(payload.sub);
       const data = client.data as { userId?: string };
       data.userId = payload.sub;
       await client.join(`user:${payload.sub}`);

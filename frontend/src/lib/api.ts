@@ -27,6 +27,7 @@ const AUTH_STORAGE_KEYS = [
 const TOKEN_KEY = 'dm-auth-token'
 const REFRESH_TOKEN_KEY = 'dm-auth-refresh-token'
 export const AUTH_TOKEN_REFRESHED_EVENT = 'dm-auth-token-refreshed'
+export const EULA_REQUIRED_EVENT = 'dm-eula-required'
 let hasRedirected = false
 let authGeneration = 0
 export const advanceAuthGeneration = () => {
@@ -174,7 +175,15 @@ export const apiFetch = async <T>(
     let retryAfter = Number(response.headers.get('Retry-After')) || undefined
     let message = response.statusText
     try {
-      const data = (await response.json()) as { message?: string; retryAfter?: number }
+      const data = (await response.json()) as {
+        message?: string | string[]
+        retryAfter?: number
+        code?: string
+      }
+      if (response.status === 403 && data?.code === 'EULA_REQUIRED' &&
+        generation === authGeneration && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(EULA_REQUIRED_EVENT))
+      }
       if (typeof data?.retryAfter === 'number') retryAfter = data.retryAfter
       if (data?.message) {
         message = Array.isArray(data.message) ? data.message.join(', ') : data.message

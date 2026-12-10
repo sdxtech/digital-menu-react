@@ -31,6 +31,7 @@ import { FeatureFlagsModule } from './feature-flags/feature-flags.module';
 import { AuditModule } from './audit/audit.module';
 import { auditMongoosePlugin } from './audit/audit-mongoose.plugin';
 import { InventoryModule } from './inventory/inventory.module';
+import { EulaModule } from './eula/eula.module';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { InventoryModule } from './inventory/inventory.module';
     QueueModule,
     UsersModule,
     AuthModule,
+    EulaModule,
     ProductsModule,
     RawMaterialsModule,
     CategoriesModule,
