@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import ExcelJS from 'exceljs';
 import {
   RawMaterial,
   RawMaterialDocument,
@@ -325,6 +326,47 @@ export class RawMaterialsService {
     return { id: String(item._id), productCode: item.productCode };
   }
 
+  private masterSearchFilter(search?: string): Record<string, unknown> {
+    if (!search?.trim()) return {};
+    const pattern = new RegExp(this.escapeRegExp(search.trim()), 'i');
+    return { $or: [{ name: pattern }, { productCode: pattern }] };
+  }
+
+  async exportExcel(search?: string) {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Raw Materials');
+    sheet.columns = [
+      { header: 'Product Code', key: 'productCode', width: 22 },
+      { header: 'Name', key: 'name', width: 45 },
+      { header: 'Vendor', key: 'vendor', width: 35 },
+      { header: 'Unit of Measures', key: 'unitOfMeasures', width: 22 },
+      { header: 'Price', key: 'price', width: 20 },
+    ];
+    sheet.getRow(1).font = { bold: true };
+    sheet.views = [{ state: 'frozen', ySplit: 1 }];
+    sheet.getColumn('productCode').numFmt = '@';
+    const cursor = this.rawMaterialModel
+      .find(this.masterSearchFilter(search))
+      .select('productCode name vendor unitOfMeasures price')
+      .sort({ createdAt: -1, _id: -1 })
+      .lean()
+      .cursor();
+    try {
+      for await (const item of cursor) {
+        sheet.addRow({
+          productCode: item.productCode,
+          name: item.name,
+          vendor: item.vendor ?? '',
+          unitOfMeasures: item.unitOfMeasures,
+          price: item.price ?? null,
+        });
+      }
+    } finally {
+      await cursor.close();
+    }
+    return Buffer.from(await workbook.xlsx.writeBuffer());
+  }
+
   async findAll(query: ListRawMaterialsQuery) {
     const filter: Record<string, unknown> = {};
     const hasSiteScope = Boolean(query.site?.trim());
@@ -343,11 +385,7 @@ export class RawMaterialsService {
         );
       }
     } else if (query.search?.trim()) {
-      const text = query.search.trim();
-      filter.$or = [
-        { name: new RegExp(this.escapeRegExp(text), 'i') },
-        { productCode: new RegExp(this.escapeRegExp(text), 'i') },
-      ];
+      Object.assign(filter, this.masterSearchFilter(query.search));
     }
     if (hasSiteScope && !query.catalog) {
       const siteMaterials = siteNormalizedValues.length

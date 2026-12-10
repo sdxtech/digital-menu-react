@@ -13,6 +13,7 @@ import {
   UseGuards,
   UseInterceptors,
   Req,
+  StreamableFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { extname } from 'path';
@@ -127,6 +128,18 @@ export class RawMaterialsController {
         ? { useReferencePrices: true }
         : {}),
     });
+  }
+
+  @Get('export')
+  @Roles(AppRole.Superadmin)
+  async exportExcel(@Query() query: ListRawMaterialsQueryDto) {
+    return new StreamableFile(
+      await this.rawMaterials.exportExcel(query.search),
+      {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        disposition: 'attachment; filename="raw-materials.xlsx"',
+      },
+    );
   }
 
   @Get('unit-options')
