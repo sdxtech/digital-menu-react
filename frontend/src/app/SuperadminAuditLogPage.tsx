@@ -1,3 +1,4 @@
+import { requestCaptcha } from '../lib/turnstile';
 import LoadingTableBody from '../components/LoadingTableBody'
 import PageHeading from '../components/PageHeading'
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -195,6 +196,8 @@ const SuperadminAuditLogPage = () => {
     setExporting(true);
     setError("");
     try {
+      const captchaToken = await requestCaptcha('export');
+      if (!captchaToken) return;
       const exportParams = new URLSearchParams(params);
       exportParams.delete("page");
       exportParams.delete("limit");
@@ -202,7 +205,7 @@ const SuperadminAuditLogPage = () => {
         `${apiBaseUrl}/superadmin/audit-logs/export?${exportParams.toString()}`,
         {
           credentials: "include",
-          headers: { Authorization: `Bearer ${accessToken}` },
+          headers: { Authorization: `Bearer ${accessToken}`, "X-Turnstile-Token": captchaToken },
         },
       );
       if (!response.ok) {

@@ -1,3 +1,4 @@
+import { ExportCaptchaGuard } from '../auth/guards/export-captcha.guard';
 import { Controller, Get, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -20,6 +21,7 @@ export class AuditController {
   }
 
   @Get('export')
+  @UseGuards(ExportCaptchaGuard)
   async export(
     @Query() query: AuditLogQueryDto,
     @Req() req: AuthenticatedRequest,

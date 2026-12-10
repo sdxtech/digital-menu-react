@@ -1,3 +1,4 @@
+import { verifyBrowserExport } from './turnstile'
 import type { SummaryPrintGroup } from './ingredient-summary-print'
 
 type SpreadsheetDecimalCell = {
@@ -161,12 +162,13 @@ export const buildSpreadsheetBuffer = async (sheets: SpreadsheetSheet[]) => {
   return new Uint8Array(buffer)
 }
 
-export const downloadSpreadsheet = async (
+const downloadSpreadsheetFile = async (
   filename: string,
   sheets: SpreadsheetSheet[],
   pdfSummary?: SpreadsheetSheet,
   format?: 'excel' | 'pdf',
   printGroups?: SummaryPrintGroup[],
+  captchaVerified = false,
 ) => {
   const summary = pdfSummary ?? sheets.find((sheet) => sheet.name === 'Ingredient Summary')
   if (summary) {
@@ -178,10 +180,12 @@ export const downloadSpreadsheet = async (
         window.alert('No ingredient summary data found.')
         return false
       }
+      if (!captchaVerified && !await verifyBrowserExport()) return false
       printIngredientSummary(summary, filename, sheets, printGroups)
       return true
     }
   }
+  if (!captchaVerified && !await verifyBrowserExport()) return false
   const bytes = await buildSpreadsheetBuffer(sheets)
   const blob = new Blob([bytes], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -195,4 +199,13 @@ export const downloadSpreadsheet = async (
   link.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 0)
   return true
+}
+
+export const downloadSpreadsheet = async (...args: Parameters<typeof downloadSpreadsheetFile>) => {
+  try {
+    return await downloadSpreadsheetFile(...args)
+  } catch (error) {
+    window.alert(error instanceof Error ? error.message : 'Export failed. Please try again.')
+    return false
+  }
 }

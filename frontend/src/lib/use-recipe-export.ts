@@ -1,3 +1,4 @@
+import { requestCaptcha } from './turnstile'
 import { useEffect, useState } from 'react'
 import { ApiError, apiFetch, apiFetchBlob } from './api'
 
@@ -69,10 +70,13 @@ export const useRecipeExport = (accessToken: string | null, userKey: string | un
     setSubmitting(true)
     setError('')
     try {
+      const captchaToken = await requestCaptcha('export')
+      if (!captchaToken) return
       const result = await apiFetch<{ jobId: string; total: number }>(
         '/exports/recipes',
         {
           method: 'POST',
+          headers: { 'X-Turnstile-Token': captchaToken },
           body: JSON.stringify(ids
             ? { mode: 'selected', ids, ...(site ? { site } : {}) }
             : { mode: 'all', ...(excludedIds?.length ? { excludedIds } : {}), ...(site ? { site } : {}) }),
@@ -98,8 +102,10 @@ export const useRecipeExport = (accessToken: string | null, userKey: string | un
     setDownloading(true)
     setError('')
     try {
+      const captchaToken = await requestCaptcha('export')
+      if (!captchaToken) return
       const blob = await apiFetchBlob(
-        `/exports/recipes/${encodeURIComponent(jobId)}/download`, accessToken,
+        `/exports/recipes/${encodeURIComponent(jobId)}/download`, accessToken, { headers: { 'X-Turnstile-Token': captchaToken } },
       )
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')

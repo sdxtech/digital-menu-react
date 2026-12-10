@@ -25,6 +25,7 @@ describe('AuthController password reset', () => {
       config as never,
       mail as never,
       {} as never,
+      { verify: jest.fn().mockResolvedValue(undefined) } as never,
     );
     return { controller, mail, users };
   };
@@ -106,15 +107,34 @@ describe('AuthController daily OTP trust', () => {
       cookie: jest.fn<void, [string, string, object]>(),
       clearCookie: jest.fn<void, [string, object]>(),
     };
+    const turnstile = { verify: jest.fn().mockResolvedValue(undefined) };
     const controller = new AuthController(
       auth as never,
       users as never,
       config as never,
       {} as never,
       {} as never,
+      turnstile as never,
     );
-    return { auth, users, response, controller };
+    return { auth, users, response, controller, turnstile };
   };
+
+  it('rejects login before checking credentials when CAPTCHA fails', async () => {
+    const { controller, auth, turnstile, response } = setup();
+    turnstile.verify.mockRejectedValue(new Error('captcha rejected'));
+    await expect(
+      controller.login(
+        {
+          email: 'u@example.com',
+          password: 'password',
+          captchaToken: 'invalid',
+        },
+        { headers: {} } as never,
+        response as never,
+      ),
+    ).rejects.toThrow('captcha rejected');
+    expect(auth.login).not.toHaveBeenCalled();
+  });
 
   it('sets the daily HttpOnly cookie only after OTP verification and keeps its token out of the response body', async () => {
     const { auth, response, controller } = setup();
@@ -155,7 +175,7 @@ describe('AuthController daily OTP trust', () => {
       refreshToken: 'refresh',
     });
     const result = await controller.login(
-      { email: 'u@example.com', password: 'password' },
+      { email: 'u@example.com', password: 'password', captchaToken: 'captcha' },
       { headers: { cookie: 'dm_otp_device=device-token' } } as never,
       response as never,
     );
@@ -174,7 +194,11 @@ describe('AuthController daily OTP trust', () => {
     auth.login.mockResolvedValue({ challengeId: 'challenge' });
     expect(
       await controller.login(
-        { email: 'u@example.com', password: 'password' },
+        {
+          email: 'u@example.com',
+          password: 'password',
+          captchaToken: 'captcha',
+        },
         { headers: {} } as never,
         response as never,
       ),
@@ -186,7 +210,7 @@ describe('AuthController daily OTP trust', () => {
     const { auth, response, controller } = setup();
     auth.login.mockResolvedValue({ challengeId: 'challenge' });
     await controller.login(
-      { email: 'u@example.com', password: 'password' },
+      { email: 'u@example.com', password: 'password', captchaToken: 'captcha' },
       { headers: { cookie: 'dm_otp_device=%ZZ' } } as never,
       response as never,
     );

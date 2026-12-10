@@ -6,6 +6,9 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
+        VITE_CAPTCHA_PROVIDER: ${VITE_CAPTCHA_PROVIDER:-turnstile}
+        VITE_RECAPTCHA_SITE_KEY: ${VITE_RECAPTCHA_SITE_KEY:-}
+        VITE_TURNSTILE_SITE_KEY: ${VITE_TURNSTILE_SITE_KEY:-}
         VITE_API_URL: ${FRONTEND_VITE_API_URL:-/api}
     restart: unless-stopped
     depends_on:
