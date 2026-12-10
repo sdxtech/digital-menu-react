@@ -16,6 +16,7 @@ import { SetMetadata } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'crypto';
 import { AuthService } from './auth.service';
+import { AllowPendingEula } from './decorators/allow-pending-eula.decorator';
 import { AppRole } from './roles.constants';
 import { UseFilters } from '@nestjs/common';
 import { OtpRateLimitFilter } from './otp-rate-limit.filter';
@@ -132,6 +133,7 @@ export class AuthController {
   }
 
   @Get('session')
+  @AllowPendingEula()
   @UseGuards(JwtAuthGuard)
   async session(@Req() req: AuthenticatedRequest) {
     const user = await this.users.findByIdWithSessionState(req.user.sub);
@@ -156,6 +158,7 @@ export class AuthController {
   }
 
   @Post('activity')
+  @AllowPendingEula()
   @UseGuards(JwtAuthGuard)
   async activity(
     @Req() req: AuthenticatedRequest,
@@ -184,6 +187,7 @@ export class AuthController {
   }
 
   @Post('logout')
+  @AllowPendingEula()
   @UseGuards(JwtAuthGuard)
   async logout(
     @Req() req: AuthenticatedRequest,
@@ -199,6 +203,7 @@ export class AuthController {
   }
 
   @Get('me')
+  @AllowPendingEula()
   @UseGuards(JwtAuthGuard)
   async me(@Req() req: AuthenticatedRequest) {
     const { sub, name, email, roles, appRole, site, siteId, siteName, sites } =

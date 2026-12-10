@@ -53,12 +53,14 @@ import ProfileView from './app/ProfileView'
 
 // ➕ Safely import your new Security & Password View component
 import SecurityView from './app/SecurityView'
+import EulaGate from './components/EulaGate'
+import SuperadminEulaPage from './app/SuperadminEulaPage'
 import SuperadminUnitOfMeasuresPage from './app/SuperadminUnitOfMeasuresPage'
 
 const RequireAuth = () => {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" replace />
-  return <Outlet />
+  return <EulaGate><Outlet /></EulaGate>
 } 
 
 const RequireRole = ({ role }: { role: Role }) => {
@@ -283,6 +285,7 @@ function App() {
         {/* SUPERADMIN SPACE SUB-ROUTES MAP */}
         <Route element={<RequireRole role="superadmin" />}>
           <Route path="/superadmin" element={<SuperadminLayout />}>
+            <Route path="eula" element={<SuperadminEulaPage />} />
             <Route index element={<SuperadminDashboardPage />} />
             <Route path="analytics" element={<SuperadminAnalyticsPage />} />
             <Route path="dashboard-access" element={<SuperadminDashboardAccessPage />} />

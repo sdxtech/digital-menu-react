@@ -211,6 +211,13 @@ const navItems = [
       <i className={`bi bi-shield-lock ${className}`} aria-hidden="true" />
     ),
   },
+  {
+    label: 'EULA',
+    to: '/superadmin/eula',
+    icon: (className: string) => (
+      <i className={`bi bi-file-earmark-text ${className}`} aria-hidden="true" />
+    ),
+  },
 ]
 
 const SuperadminLayout = () => {
