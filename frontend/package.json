@@ -11,6 +11,10 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.104.3",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/extension-paragraph": "^3.35.2",
+    "@tiptap/react": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
     "bootstrap-icons": "^1.13.1",
     "exceljs": "^4.4.0",
     "react": "^19.2.0",

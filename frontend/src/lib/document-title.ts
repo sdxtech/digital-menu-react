@@ -355,6 +355,10 @@ const titleMatchers: TitleMatcher[] = [
     path: '/superadmin/audit-logs',
     getPageTitle: () => 'Audit Log',
   },
+  {
+    path: '/superadmin/eula',
+    getPageTitle: () => 'EULA',
+  },
 ]
 
 const formatDocumentTitle = (pageTitle?: string) =>

@@ -13,12 +13,14 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from './guards/roles.guard';
 import { AuthThrottleGuard } from './guards/auth-throttle.guard';
 import { MailModule } from '../mail/mail.module';
+import { EulaStorageModule } from '../eula/eula-storage.module';
 
 @Module({
   imports: [
     UsersModule,
     SitesModule,
     MailModule,
+    EulaStorageModule,
     PassportModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
