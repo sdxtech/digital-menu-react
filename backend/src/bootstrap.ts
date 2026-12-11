@@ -2,6 +2,7 @@ import { ValidationPipe } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import { json } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { parseCorsOrigins } from './common/cors.utils';
@@ -34,6 +35,10 @@ export function configureApp(app: INestApplication) {
     credentials: true,
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
   });
+
+  app.use('/superadmin/eula/versions', json({ limit: '5mb' }));
+  // Nest skips its default JSON parser once a JSON parser is registered.
+  app.use(json());
 }
 
 export async function createNestApp() {
