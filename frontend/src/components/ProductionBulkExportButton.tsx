@@ -47,9 +47,12 @@ export default function ProductionBulkExportButton<T extends ProductionExportGro
         setError('No production batches match the export settings.')
         return
       }
-      const exported = await downloadSpreadsheet(filename, buildProductionBulkSheets(batches.map(buildBatch), batches))
-      if (exported) dialogRef.current?.close()
+      const sheets = buildProductionBulkSheets(batches.map(buildBatch), batches)
+      dialogRef.current?.close()
+      const exported = await downloadSpreadsheet(filename, sheets)
+      if (!exported) dialogRef.current?.showModal()
     } catch {
+      if (!dialogRef.current?.open) dialogRef.current?.showModal()
       setError('Failed to export production batches. Try a smaller date range or select a client.')
     } finally {
       setExporting(false)

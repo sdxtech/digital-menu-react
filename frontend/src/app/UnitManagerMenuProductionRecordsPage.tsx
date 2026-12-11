@@ -818,7 +818,7 @@ const UnitManagerMenuProductionRecordsPage = ({
 
     return [
       { name: 'Menu Production Information', rows: informationRows },
-      { name: 'Store Request Detail', rows },
+      ...(user?.role === 'finance-controller' ? [] : [{ name: 'Store Request Detail', rows }]),
       { name: 'Ingredient Summary', rows: summaryRows },
     ]
   }

@@ -257,7 +257,7 @@ export default function FinanceControllerPage() {
                           className="whitespace-nowrap rounded-md border border-primary bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary hover:bg-primary-soft/80">
                           {expanded ? 'Hide details' : 'View details'}
                         </button>
-                        <button type="button" onClick={() => downloadMenuProductionApproval(group)}
+                        <button type="button" onClick={() => downloadMenuProductionApproval(group, { includeStoreRequestDetail: false })}
                           className="whitespace-nowrap rounded-md border border-success bg-white px-2.5 py-1.5 text-xs font-semibold text-success shadow-sm hover:bg-success/10">
                           <span className="flex items-center gap-1.5"><i className="bi bi-download text-sm" aria-hidden="true" /><span>Export</span></span>
                         </button>
@@ -400,52 +400,6 @@ export default function FinanceControllerPage() {
                   {group.missingRecipes.length > 0 ? <p className="mt-3 text-xs text-danger">
                     Recipe not found for: {group.missingRecipes.join(', ')}
                   </p> : null}
-                </section>
-
-                <section>
-                  <h3 className="text-sm font-semibold text-foreground">Ingredient requirements per menu</h3>
-                  <div className="mt-3 space-y-3">
-                    {group.items.map((item) => <article key={`ingredients-${item.id}`}>
-                      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <p className="font-semibold text-foreground">{item.menuName}</p>
-                          <p className="mt-1 text-xs text-muted">{item.recipeCode ?? '-'} · {item.category} · {item.portion} pax</p>
-                        </div>
-                        <span className="rounded-full bg-primary-soft px-2 py-1 text-xs font-semibold text-primary">{item.ingredients.length} ingredients</span>
-                      </div>
-                      <div className="overflow-hidden rounded-md border border-border bg-white">
-                        <table className="dm-table !w-full !table-fixed text-sm [&_td]:!whitespace-normal [&_th]:!whitespace-normal">
-                          <colgroup>
-                            <col className="w-[5%]" /><col className="w-[12%]" /><col className="w-[20%]" /><col className="w-[7%]" />
-                            <col className="w-[7%]" /><col className="w-[7%]" /><col className="w-[7%]" /><col className="w-[14%]" /><col className="w-[10%]" /><col className="w-[11%]" />
-                          </colgroup>
-                          <thead className="bg-background">
-                            <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
-                              <th className="px-3 py-3 font-semibold">No</th><th className="px-3 py-3 font-semibold">Product code</th>
-                              <th className="px-3 py-3 font-semibold">Ingredient name</th><th className="px-3 py-3 font-semibold">Prod QTY</th>
-                              <th className="px-3 py-3 font-semibold">Prod UOM</th><th className="px-3 py-3 font-semibold">SR QTY</th>
-                              <th className="px-3 py-3 font-semibold">SR UOM</th><th className="px-3 py-3 font-semibold">Vendor</th>
-                              <th className="px-3 py-3 font-semibold">Price</th><th className="px-3 py-3 font-semibold">Ingredient Cost</th>
-                            </tr>
-                          </thead>
-                          <tbody>{item.ingredients.length === 0 ? <tr className="border-t border-border">
-                            <td colSpan={10} className="px-4 py-5 text-center text-muted">No ingredients available.</td>
-                          </tr> : item.ingredients.map((ingredient, ingredientIndex) => <tr key={`${item.id}-${ingredient.productCode}-${ingredientIndex}`} className="border-t border-border">
-                            <td className="px-3 py-3 text-muted">{ingredientIndex + 1}</td>
-                            <td className="break-all px-3 py-3">{ingredient.productCode || '-'}</td>
-                            <td className="break-words px-3 py-3 font-medium">{ingredient.name || '-'}</td>
-                            <td className="px-3 py-3">{ingredient.prodQty != null && Number.isFinite(ingredient.prodQty) ? formatQuantity(ingredient.prodQty) : ''}</td>
-                            <td className="break-words px-3 py-3">{ingredient.prodUomCode ? formatUnitLabel(ingredient.prodUomCode) : ''}</td>
-                            <td className="px-3 py-3">{formatQuantity(ingredient.qty)}</td>
-                            <td className="break-words px-3 py-3">{formatUnitLabel(ingredient.unitOfMeasures)}</td>
-                            <td className="break-words px-3 py-3">{ingredient.vendor ?? '-'}</td>
-                            <td className="break-words px-3 py-3 font-medium">{formatMoney(ingredient.price, item.costCalculationVersion === 2 ? 2 : 0)}</td>
-                            <td className="break-words px-3 py-3 font-medium">{formatMoney(ingredient.ingredientCost, item.costCalculationVersion === 2 ? 2 : 0)}</td>
-                          </tr>)}</tbody>
-                        </table>
-                      </div>
-                    </article>)}
-                  </div>
                 </section>
 
                 <section>
