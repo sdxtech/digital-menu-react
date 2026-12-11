@@ -113,7 +113,10 @@ const getBatchStatus = (items: MenuProductionApprovalExportMenu[]) => {
   return items[0]?.salesInputBy?.trim() ? 'Waiting for Approval' : 'Waiting for Sales Input'
 }
 
-export const buildMenuProductionApprovalSheets = (group: MenuProductionApprovalExportGroup): SpreadsheetSheet[] => {
+export const buildMenuProductionApprovalSheets = (
+  group: MenuProductionApprovalExportGroup,
+  options?: { includeStoreRequestDetail?: boolean },
+): SpreadsheetSheet[] => {
   const rows: SpreadsheetCell[][] = [
     [
       'No',
@@ -233,17 +236,20 @@ export const buildMenuProductionApprovalSheets = (group: MenuProductionApprovalE
 
   return [
     { name: 'Menu Production Information', rows: informationRows },
-    { name: 'Store Request Detail', rows },
+    ...(options?.includeStoreRequestDetail === false ? [] : [{ name: 'Store Request Detail', rows }]),
     { name: 'Ingredient Summary', rows: summaryRows },
   ]
 }
 
-export const downloadMenuProductionApproval = (group: MenuProductionApprovalExportGroup) => {
+export const downloadMenuProductionApproval = (
+  group: MenuProductionApprovalExportGroup,
+  options?: { includeStoreRequestDetail?: boolean },
+) => {
   const safeDate = group.date.replace(/[\\/:*?"<>|]/g, '-')
   const safeProductionCode = (group.productionCode ?? 'no-code').replace(
     /[\\/:*?"<>|]/g,
     '-',
   )
-  return downloadSpreadsheet(`menu-production-${safeDate}-${safeProductionCode}.xlsx`, buildMenuProductionApprovalSheets(group))
+  return downloadSpreadsheet(`menu-production-${safeDate}-${safeProductionCode}.xlsx`, buildMenuProductionApprovalSheets(group, options))
 }
 
