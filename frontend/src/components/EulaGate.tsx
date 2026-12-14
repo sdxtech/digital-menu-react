@@ -67,13 +67,14 @@ const EulaGate = ({ children }: { children: ReactNode }) => {
           error={error}
         >
           {(readToEnd) => <div className="flex w-full flex-col gap-2">
+            <p className="text-sm text-muted">Please read and scroll to the bottom before clicking I Accept.</p>
             <button
               type="button"
               onClick={() => void accept()}
               disabled={saving || !readToEnd}
               className="w-full rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {saving ? 'Saving…' : 'I Accept'}
+              {saving ? 'Saving…' : 'I Accept/Saya Setuju'}
             </button>
             <button
               type="button"
@@ -81,7 +82,7 @@ const EulaGate = ({ children }: { children: ReactNode }) => {
               disabled={saving}
               className="w-full rounded-md border border-red-600 px-4 py-2 text-sm font-semibold text-red-600 disabled:opacity-60"
             >
-              I do not Accept
+              I do not Accept/Saya Tidak Setuju
             </button>
           </div>}
         </EulaDialog>
