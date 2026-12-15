@@ -73,6 +73,18 @@ describe('RecipesService site visibility', () => {
         lean: jest.fn().mockResolvedValue({ targetFoodCostRequired: false }),
       }),
     };
+    const categories = {
+      findActiveByNameInsensitive: jest
+        .fn()
+        .mockImplementation((name: string) => ({
+          name,
+          isActive: true,
+        })),
+      findOrCreateByName: jest.fn().mockImplementation((name: string) => ({
+        name,
+        isActive: true,
+      })),
+    };
 
     const service = new RecipesService(
       recipeModel as never,
@@ -84,6 +96,7 @@ describe('RecipesService site visibility', () => {
       notifications as never,
       workflowMail as never,
       recipeSettingsModel as never,
+      categories as never,
     );
     jest
       .spyOn(
@@ -95,6 +108,7 @@ describe('RecipesService site visibility', () => {
       .mockResolvedValue(undefined);
 
     return {
+      categories,
       notifications,
       sites,
       rawMaterials,
@@ -1304,6 +1318,130 @@ describe('RecipesService site visibility', () => {
     priceUom: 10,
     foodCost: 20,
   };
+
+  describe('recipe categories', () => {
+    it('registers existing recipe category names on startup without duplicates', async () => {
+      const { service, categories, recipeModel } = makeService();
+      recipeModel.distinct.mockResolvedValue([
+        'Buffet - Karbo',
+        'buffet - karbo',
+        ' Main ',
+        '',
+      ]);
+
+      await service.onModuleInit();
+
+      expect(recipeModel.distinct).toHaveBeenCalledWith('category', {
+        deletedAt: { $exists: false },
+        category: { $type: 'string', $ne: '' },
+      });
+      expect(categories.findOrCreateByName.mock.calls).toEqual([
+        ['Buffet - Karbo'],
+        ['Main'],
+      ]);
+    });
+
+    it('rejects a category that was not created by a superadmin', async () => {
+      const { service, categories, recipeModel } = makeService();
+      categories.findActiveByNameInsensitive.mockResolvedValueOnce(null);
+
+      await expect(
+        service.create(
+          { name: 'New', category: 'Buffet - Karbo' },
+          {
+            id: 'chef',
+            roles: [AppRole.Chef],
+            site: 'SITE-A',
+          },
+        ),
+      ).rejects.toThrow(
+        'Category "Buffet - Karbo" is not active or does not exist.',
+      );
+      expect(categories.findActiveByNameInsensitive).toHaveBeenCalledWith(
+        'Buffet - Karbo',
+        'SITE-A',
+      );
+      expect(recipeModel.create).not.toHaveBeenCalled();
+    });
+
+    it('registers new import categories once and reuses their saved names', async () => {
+      const { service, categories, recipeModel } = makeService();
+      categories.findOrCreateByName.mockReturnValue({
+        name: 'Buffet - Karbo',
+        isActive: true,
+      });
+
+      await service.bulkCreate(
+        [
+          { name: 'First', category: 'buffet - karbo' },
+          { name: 'Second', category: 'Buffet - Karbo' },
+        ],
+        { site: 'SITE-A' },
+      );
+      expect(categories.findOrCreateByName).toHaveBeenCalledTimes(1);
+      expect(categories.findOrCreateByName).toHaveBeenCalledWith(
+        'buffet - karbo',
+        'SITE-A',
+      );
+      expect(recipeModel.insertMany).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ category: 'Buffet - Karbo' }),
+        ]),
+        { ordered: false },
+      );
+    });
+
+    it('does not create categories when import validation fails', async () => {
+      const { service, categories, recipeModel, recipeSettingsModel } =
+        makeService();
+      recipeSettingsModel.findOne.mockReturnValue(
+        mockRecipeQuery({ targetFoodCostRequired: true }),
+      );
+
+      await expect(
+        service.bulkCreate([
+          { name: 'Missing target', category: 'Buffet - Karbo' },
+        ]),
+      ).rejects.toThrow('Target food cost percentage is required.');
+      expect(categories.findOrCreateByName).not.toHaveBeenCalled();
+      expect(recipeModel.insertMany).not.toHaveBeenCalled();
+    });
+
+    it('does not reactivate disabled categories during import', async () => {
+      const { service, categories, recipeModel } = makeService();
+      categories.findOrCreateByName.mockReturnValue({
+        name: 'Buffet - Karbo',
+        isActive: false,
+      });
+
+      await expect(
+        service.bulkCreate([{ name: 'New', category: 'Buffet - Karbo' }]),
+      ).rejects.toThrow('Category "Buffet - Karbo" is disabled.');
+      expect(recipeModel.insertMany).not.toHaveBeenCalled();
+    });
+
+    it('blocks category changes to unknown names while preserving existing legacy categories', async () => {
+      const { service, categories, recipeModel } = makeService();
+      recipeModel.findOne.mockReturnValue(
+        mockRecipeQuery({
+          category: 'Legacy',
+          approvalStatus: 'pending',
+        }),
+      );
+      categories.findActiveByNameInsensitive.mockResolvedValueOnce(null);
+
+      await expect(
+        service.updateById('recipe', { category: 'Unknown' }),
+      ).rejects.toThrow('Category "Unknown"');
+      expect(recipeModel.findOneAndUpdate).not.toHaveBeenCalled();
+
+      recipeModel.findOneAndUpdate.mockReturnValue(
+        mockRecipeQuery({ category: 'Legacy' }),
+      );
+      await service.updateById('recipe', { category: 'Legacy' });
+      expect(categories.findActiveByNameInsensitive).toHaveBeenCalledTimes(1);
+    });
+  });
 
   describe('target food cost', () => {
     const requireTarget = (
