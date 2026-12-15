@@ -148,6 +148,13 @@ export class CategoriesService {
       .collation({ locale: 'en', strength: 2 });
   }
 
+  async findActiveByNameInsensitive(name: string, site?: string) {
+    const filter = this.withSiteFilter({ name, isActive: true }, site);
+    return this.categoryModel
+      .findOne(filter)
+      .collation({ locale: 'en', strength: 2 });
+  }
+
   async findOrCreateByName(name: string, site?: string) {
     const normalizedSite = this.normalizeSite(site);
     const existing = await this.findByNameInsensitive(name, site);

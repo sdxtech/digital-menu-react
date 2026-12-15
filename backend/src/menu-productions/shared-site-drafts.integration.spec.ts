@@ -89,6 +89,7 @@ integration('shared site drafts on MongoDB', () => {
       notifications as never,
       mail as never,
       {} as never,
+      {} as never,
     );
     jest
       .spyOn(recipeService, 'getSettings')
