@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import ExcelJS, { type CellValue, type Worksheet } from 'exceljs';
@@ -16,6 +17,7 @@ import {
   type Types,
 } from 'mongoose';
 import { CreateRecipeDto } from './dto/create-recipe.dto';
+import { CategoriesService } from '../categories/categories.service';
 import { ListRecipeDraftsQueryDto } from './dto/list-recipe-drafts.query.dto';
 import { RecheckRecipeDraftsDto } from './dto/recheck-recipe-drafts.dto';
 import { ListRecipesQueryDto } from './dto/list-recipes.query.dto';
@@ -211,7 +213,7 @@ const RECIPE_CODE_MIN_DIGITS = 4;
 const RECIPE_CODE_COUNTER_KEY = 'recipe_code';
 
 @Injectable()
-export class RecipesService {
+export class RecipesService implements OnModuleInit {
   private readonly logger = new Logger(RecipesService.name);
 
   constructor(
@@ -227,7 +229,23 @@ export class RecipesService {
     private readonly workflowMail: WorkflowMailService,
     @InjectModel(RecipeSettings.name)
     private readonly recipeSettingsModel: Model<RecipeSettingsDocument>,
+    private readonly categories: CategoriesService,
   ) {}
+
+  async onModuleInit() {
+    const names = await this.recipeModel.distinct('category', {
+      deletedAt: { $exists: false },
+      category: { $type: 'string', $ne: '' },
+    });
+    const seen = new Set<string>();
+    for (const value of names) {
+      const name = String(value).trim();
+      const key = name.toLowerCase();
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      await this.categories.findOrCreateByName(name);
+    }
+  }
 
   async getSettings() {
     const settings = await this.recipeSettingsModel
@@ -270,6 +288,10 @@ export class RecipesService {
 
   async create(input: CreateRecipeDto, actor?: RecipeActor) {
     await this.validateTargetFoodCost(input.targetFoodCostPercentage);
+    const category = await this.validateRecipeCategory(
+      input.category,
+      actor?.site,
+    );
     const normalizedName = input.name.trim();
     if (!input.baseRecipeId) {
       const duplicate = await this.recipeModel.exists({
@@ -324,7 +346,7 @@ export class RecipesService {
       ...(versionMetadata.parentRecipeId
         ? { parentRecipeId: versionMetadata.parentRecipeId }
         : {}),
-      category: input.category.trim(),
+      category,
       description: input.description?.trim(),
       cookingMethod: input.cookingMethod
         ?.map((step) => step.trim())
@@ -1579,7 +1601,13 @@ export class RecipesService {
     if (input.category !== undefined) {
       const category = input.category.trim();
       if (!category) throw new BadRequestException('Category is required.');
-      $set.category = category;
+      $set.category =
+        category === targetRecipe.category
+          ? category
+          : await this.validateRecipeCategory(
+              category,
+              targetRecipe.site ?? actor?.site,
+            );
     }
 
     if (input.description !== undefined) {
@@ -1783,6 +1811,22 @@ export class RecipesService {
       );
     }
 
+    const categoryNames = new Map<string, string>();
+    for (const record of records) {
+      const name = record.category.trim();
+      if (!name) throw new BadRequestException('Category is required.');
+      const categoryKey = name.toLowerCase();
+      if (categoryNames.has(categoryKey)) continue;
+      const category = await this.categories.findOrCreateByName(
+        name,
+        actor?.site,
+      );
+      if (!category.isActive) {
+        throw new BadRequestException(`Category "${name}" is disabled.`);
+      }
+      categoryNames.set(categoryKey, category.name);
+    }
+
     const normalizedSite = this.normalizeSite(actor?.site);
     const createdFields = this.buildActorFields(actor, 'created');
     const updatedFields = this.buildActorFields(actor, 'updated');
@@ -1792,7 +1836,7 @@ export class RecipesService {
       name: record.name.trim(),
       version: 1,
       versionGroupId: recipeCodes[index],
-      category: record.category.trim(),
+      category: categoryNames.get(record.category.trim().toLowerCase()),
       description: record.description?.trim(),
       cookingMethod: record.cookingMethod,
       ...(record.importIssues !== undefined
@@ -3556,6 +3600,24 @@ export class RecipesService {
       .map((item) => String(item).trim())
       .filter(Boolean)
       .sort((a, b) => a.localeCompare(b));
+  }
+
+  private async validateRecipeCategory(
+    name: string,
+    site?: string,
+  ): Promise<string> {
+    const category = name.trim();
+    if (!category) throw new BadRequestException('Category is required.');
+    const existing = await this.categories.findActiveByNameInsensitive(
+      category,
+      site,
+    );
+    if (!existing) {
+      throw new BadRequestException(
+        `Category "${category}" is not active or does not exist. Select an active category from Categories.`,
+      );
+    }
+    return existing.name;
   }
 
   private buildActorFields(
