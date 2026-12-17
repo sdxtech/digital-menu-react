@@ -1655,6 +1655,7 @@ export class MenuProductionsService implements OnModuleInit {
     if (!normalizedChefId) {
       throw new BadRequestException('Chef identity is required.');
     }
+    const normalizedSite = this.requireSite(site);
     const scope = input.scope ?? 'all';
     const changesMenu = scope === 'all' || scope === 'menu';
     const changesGroup = scope === 'all' || scope === 'group';
@@ -1662,11 +1663,10 @@ export class MenuProductionsService implements OnModuleInit {
     const filter = this.withSiteFilter(
       {
         _id: id,
-        createdBy: normalizedChefId,
         approvalStatus: 'rejected',
         isDraft: { $ne: true },
       },
-      site,
+      normalizedSite,
     );
     const existing = await this.menuProductionModel.findOne(filter).lean();
     if (!existing) {
@@ -1878,10 +1878,9 @@ export class MenuProductionsService implements OnModuleInit {
         ...(existing.productionCode
           ? { productionCode: existing.productionCode }
           : { _id: existing._id }),
-        createdBy: normalizedChefId,
         isDraft: { $ne: true },
       },
-      site,
+      normalizedSite,
     );
     if (
       existing.financeApprovalRequired ||

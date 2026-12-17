@@ -1341,7 +1341,6 @@ describe('MenuProductionsService rejected menu replacement', () => {
 
     const expectedFilter = {
       _id: 'menu-1',
-      createdBy: chefId,
       approvalStatus: 'rejected',
       isDraft: { $ne: true },
       site: 'S001',
@@ -1386,7 +1385,6 @@ describe('MenuProductionsService rejected menu replacement', () => {
     expect(result).toEqual(updated);
     expect(menuFind).toHaveBeenCalledWith({
       productionCode: 'MPR0038',
-      createdBy: chefId,
       isDraft: { $ne: true },
       site: 'S001',
     });
@@ -1636,7 +1634,7 @@ describe('MenuProductionsService rejected menu replacement', () => {
     );
   });
 
-  it('does not expose another Chef rejected menu for replacement', async () => {
+  it('does not expose a rejected menu outside the Chef site for replacement', async () => {
     const menuFindOne = jest.fn().mockReturnValue({
       lean: jest.fn().mockResolvedValue(null),
     });
@@ -1667,7 +1665,6 @@ describe('MenuProductionsService rejected menu replacement', () => {
     expect(menuFindOne).toHaveBeenCalledWith(
       expect.objectContaining({
         _id: 'menu-1',
-        createdBy: chefId,
         approvalStatus: 'rejected',
         site: 'S001',
       }),
@@ -1789,6 +1786,71 @@ describe('Approved sales during Chef recipe revisions', () => {
     );
     return { service, records, model, notifications, mail };
   };
+
+  it('allows another chef at the same site to revise a rejected MPR', async () => {
+    const { service, records, model } = makeRevisionService();
+
+    await service.changeRejectedMenu(
+      'menu-1',
+      { scope: 'group', group: 'Special' },
+      'chef-b',
+      'S001',
+    );
+
+    expect(model.findOne).toHaveBeenCalledWith({
+      _id: 'menu-1',
+      approvalStatus: 'rejected',
+      isDraft: { $ne: true },
+      site: 'S001',
+    });
+    expect(model.updateMany).toHaveBeenCalledWith(
+      {
+        productionCode: 'MPR0038',
+        isDraft: { $ne: true },
+        site: 'S001',
+      },
+      expect.any(Object),
+    );
+    expect(records[0]).toMatchObject({
+      createdBy: chefId,
+      group: 'Special',
+      approvalStatus: 'pending',
+    });
+  });
+
+  it('rejects revisions without a chef site', async () => {
+    const { service, model } = makeRevisionService();
+
+    await expect(
+      service.changeRejectedMenu(
+        'menu-1',
+        { scope: 'group', group: 'Special' },
+        'chef-b',
+      ),
+    ).rejects.toThrow('Menu production requires a site.');
+    expect(model.findOne).not.toHaveBeenCalled();
+  });
+
+  it('does not find a rejected MPR from another site', async () => {
+    const { service, model } = makeRevisionService();
+    model.findOne.mockReturnValue({ lean: () => Promise.resolve(null) });
+
+    await expect(
+      service.changeRejectedMenu(
+        'menu-1',
+        { scope: 'group', group: 'Special' },
+        'chef-b',
+        'S002',
+      ),
+    ).rejects.toThrow('Rejected menu production not found.');
+    expect(model.findOne).toHaveBeenCalledWith({
+      _id: 'menu-1',
+      approvalStatus: 'rejected',
+      isDraft: { $ne: true },
+      site: 'S002',
+    });
+    expect(model.findOneAndUpdate).not.toHaveBeenCalled();
+  });
 
   it.each([
     [300, 50, 2],
