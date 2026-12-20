@@ -6,8 +6,14 @@ import type { AuthenticatedRequest } from '../auth/types/authenticated-request.t
 import { InventoryController } from './inventory.controller';
 import { InventoryDashboardQueryDto, InventoryQueryDto } from './inventory.dto';
 import type { InventoryService } from './inventory.service';
+import type { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 
 describe('Inventory authorization', () => {
+  const createController = (inventory: Partial<InventoryService>, enabled = true) =>
+    new InventoryController(inventory as InventoryService, {
+      getInventory: jest.fn().mockResolvedValue({ key: 'inventory', enabled }),
+    } as unknown as FeatureFlagsService);
+
   const request = (role: AppRole, site?: string) =>
     ({
       user: {
@@ -24,9 +30,7 @@ describe('Inventory authorization', () => {
       resolveSite: jest.fn((site: string) => Promise.resolve(site)),
       status: jest.fn(),
     };
-    const controller = new InventoryController(
-      inventory as unknown as InventoryService,
-    );
+    const controller = createController(inventory);
     await controller.status(request(AppRole.Storekeeper, 'S001'), {
       ...new InventoryQueryDto(),
       site: 'S002',
@@ -36,7 +40,7 @@ describe('Inventory authorization', () => {
   });
 
   it('requires a site assignment for storekeepers', async () => {
-    const controller = new InventoryController({} as InventoryService);
+    const controller = createController({});
     await expect(
       controller.status(request(AppRole.Storekeeper), new InventoryQueryDto()),
     ).rejects.toThrow('User site is required');
@@ -50,9 +54,7 @@ describe('Inventory authorization', () => {
       resolveSite: jest.fn((site: string) => Promise.resolve(site)),
       purchaseOrderHistory: jest.fn(),
     };
-    const controller = new InventoryController(
-      inventory as unknown as InventoryService,
-    );
+    const controller = createController(inventory);
     const query = { ...new InventoryQueryDto(), site: 'S002', search: 'PO/1' };
     await controller.purchaseOrders(request(role, assignedSite), query);
     expect(inventory.purchaseOrderHistory).toHaveBeenCalledWith(
@@ -66,15 +68,39 @@ describe('Inventory authorization', () => {
       resolveSite: jest.fn((site: string) => Promise.resolve(site)),
       dashboardStock: jest.fn(),
     };
-    const controller = new InventoryController(
-      inventory as unknown as InventoryService,
-    );
+    const controller = createController(inventory);
     await controller.dashboard(request(AppRole.UnitManager, 'S001'), {
       ...new InventoryDashboardQueryDto(),
       site: 'S002',
     });
     expect(inventory.dashboardStock).toHaveBeenCalledWith('S001');
   });
+
+  it.each([AppRole.UnitManager, AppRole.Storekeeper])(
+    'blocks %s dashboard endpoints while Inventory is disabled',
+    async (role) => {
+      const inventory = {
+        dashboardStock: jest.fn(),
+        dashboardTrend: jest.fn(),
+        dashboardHistory: jest.fn(),
+      };
+      const controller = createController(inventory, false);
+      const req = request(role, 'S001');
+      const query = new InventoryDashboardQueryDto();
+      await expect(controller.dashboard(req, query)).rejects.toThrow(
+        'Inventory dashboard is disabled.',
+      );
+      await expect(controller.dashboardTrend(req, query)).rejects.toThrow(
+        'Inventory dashboard is disabled.',
+      );
+      await expect(controller.dashboardHistory(req, query)).rejects.toThrow(
+        'Inventory dashboard is disabled.',
+      );
+      expect(inventory.dashboardStock).not.toHaveBeenCalled();
+      expect(inventory.dashboardTrend).not.toHaveBeenCalled();
+      expect(inventory.dashboardHistory).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([undefined, 'S002'])(
     'limits a storekeeper dashboard to its assigned site with site=%s',
@@ -85,9 +111,7 @@ describe('Inventory authorization', () => {
         dashboardTrend: jest.fn(),
         dashboardHistory: jest.fn(),
       };
-      const controller = new InventoryController(
-        inventory as unknown as InventoryService,
-      );
+      const controller = createController(inventory);
       const req = request(AppRole.Storekeeper, 'S001');
       const query = { ...new InventoryDashboardQueryDto(), site };
       await controller.dashboard(req, query);
@@ -106,9 +130,7 @@ describe('Inventory authorization', () => {
       dashboardTrend: jest.fn(),
       dashboardHistory: jest.fn(),
     };
-    const controller = new InventoryController(
-      inventory as unknown as InventoryService,
-    );
+    const controller = createController(inventory);
     const req = request(AppRole.Superadmin);
     const query = new InventoryDashboardQueryDto();
     await controller.dashboard(req, query);
@@ -125,9 +147,7 @@ describe('Inventory authorization', () => {
       resolveSite: jest.fn((site: string) => Promise.resolve(site)),
       status: jest.fn(),
     };
-    const controller = new InventoryController(
-      inventory as unknown as InventoryService,
-    );
+    const controller = createController(inventory);
     await controller.status(request(AppRole.Superadmin), {
       ...new InventoryQueryDto(),
       site: 'S002',

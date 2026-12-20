@@ -22,7 +22,7 @@ export class FeatureFlagsService {
 
     return {
       key: INVENTORY_FEATURE_KEY,
-      enabled: featureFlag?.enabled ?? true,
+      enabled: featureFlag?.enabled ?? false,
     };
   }
 

@@ -1480,6 +1480,61 @@ const UnitManagerMenuProductionRecordsPage = ({
                                   </div>
                                 </div>
 
+                                {user?.role !== 'finance-controller' ? (
+                                  <section>
+                                    <h3 className="text-sm font-semibold text-foreground">Ingredient requirements per menu</h3>
+                                    <div className="mt-3 space-y-3">
+                                      {items.map((menu) => (
+                                        <article key={`ingredients-${menu.id}`}>
+                                          <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+                                            <div>
+                                              <p className="font-semibold text-foreground">{menu.menuName}</p>
+                                              <p className="mt-1 text-xs text-muted">{menu.recipeCode ?? '-'} · {menu.category} · {menu.portion} pax</p>
+                                            </div>
+                                            <span className="rounded-full bg-primary-soft px-2 py-1 text-xs font-semibold text-primary">{menu.ingredients?.length ?? 0} ingredients</span>
+                                          </div>
+                                          <div className="max-w-full overflow-x-auto rounded-md border border-border bg-white">
+                                            <table className="dm-table min-w-[1100px] text-sm">
+                                              <thead className="bg-background">
+                                                <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
+                                                  <th className="px-3 py-3 font-semibold">No</th>
+                                                  <th className="px-3 py-3 font-semibold">Product code</th>
+                                                  <th className="px-3 py-3 font-semibold">Ingredient name</th>
+                                                  <th className="px-3 py-3 font-semibold">Prod QTY</th>
+                                                  <th className="px-3 py-3 font-semibold">Prod UOM</th>
+                                                  <th className="px-3 py-3 font-semibold">SR QTY</th>
+                                                  <th className="px-3 py-3 font-semibold">SR UOM</th>
+                                                  <th className="px-3 py-3 font-semibold">Vendor</th>
+                                                  <th className="px-3 py-3 font-semibold">Price</th>
+                                                  <th className="px-3 py-3 font-semibold">Ingredient Cost</th>
+                                                </tr>
+                                              </thead>
+                                              <tbody>
+                                                {!menu.ingredients?.length ? (
+                                                  <tr className="border-t border-border"><td colSpan={10} className="px-4 py-5 text-center text-muted">No ingredients available.</td></tr>
+                                                ) : menu.ingredients.map((ingredient, ingredientIndex) => (
+                                                  <tr key={`${menu.id}-${ingredient.productCode}-${ingredientIndex}`} className="border-t border-border">
+                                                    <td className="px-3 py-3 text-muted">{ingredientIndex + 1}</td>
+                                                    <td className="break-all px-3 py-3">{ingredient.productCode || '-'}</td>
+                                                    <td className="break-words px-3 py-3 font-medium">{ingredient.name || '-'}</td>
+                                                    <td className="px-3 py-3">{ingredient.prodQty != null && Number.isFinite(ingredient.prodQty) ? formatQuantity(ingredient.prodQty) : ''}</td>
+                                                    <td className="px-3 py-3">{ingredient.prodUomCode ? formatUnitLabel(ingredient.prodUomCode) : ''}</td>
+                                                    <td className="px-3 py-3">{formatQuantity(ingredient.qty)}</td>
+                                                    <td className="px-3 py-3">{formatUnitLabel(ingredient.unitOfMeasures)}</td>
+                                                    <td className="break-words px-3 py-3">{ingredient.vendor ?? '-'}</td>
+                                                    <td className="px-3 py-3 font-medium">{formatPrice(ingredient.price, menu.costCalculationVersion === 2 ? 2 : 0)}</td>
+                                                    <td className="px-3 py-3 font-medium">{formatPrice(ingredient.ingredientCost, menu.costCalculationVersion === 2 ? 2 : 0)}</td>
+                                                  </tr>
+                                                ))}
+                                              </tbody>
+                                            </table>
+                                          </div>
+                                        </article>
+                                      ))}
+                                    </div>
+                                  </section>
+                                ) : null}
+
                                 <div>
                                   <p className="text-xs text-black">
                                     {recordStatus === 'pending' || recordStatus === 'finance-review' ||

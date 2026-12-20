@@ -12,7 +12,7 @@ export class FeatureFlagsController {
   constructor(private readonly featureFlags: FeatureFlagsService) {}
 
   @Get('inventory')
-  @Roles(AppRole.Storekeeper, AppRole.Superadmin)
+  @Roles(AppRole.Storekeeper, AppRole.Superadmin, AppRole.UnitManager)
   getInventory() {
     return this.featureFlags.getInventory();
   }

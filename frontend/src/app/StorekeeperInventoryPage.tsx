@@ -15,7 +15,7 @@ const StorekeeperInventoryPage = ({ dashboard = false, poHistory = false }: { da
   const { accessToken, user } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const isSuperadmin = user?.role === 'superadmin'
-  const requiresFeatureFlag = user?.role === 'storekeeper'
+  const requiresFeatureFlag = user?.role === 'storekeeper' || user?.role === 'unit-manager'
   const isConfiguration = !dashboard && !poHistory && isSuperadmin && searchParams.get('view') === 'configuration'
   const useProductionFilterStyle = !dashboard && !isConfiguration
   const currentView =
@@ -245,7 +245,7 @@ const StorekeeperInventoryPage = ({ dashboard = false, poHistory = false }: { da
             </div>
           ) : null}
           {inventoryEnabled === false ? (
-            <p className="text-sm text-muted">Inventory is disabled for Storekeeper.</p>
+            <p className="text-sm text-muted">Inventory dashboard is disabled by Superadmin.</p>
           ) : null}
         </div>
       ) : (
