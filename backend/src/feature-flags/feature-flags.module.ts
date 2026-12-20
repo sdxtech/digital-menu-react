@@ -14,5 +14,6 @@ import { FeatureFlag, FeatureFlagSchema } from './schemas/feature-flag.schema';
   ],
   controllers: [FeatureFlagsController],
   providers: [FeatureFlagsService],
+  exports: [FeatureFlagsService],
 })
 export class FeatureFlagsModule {}

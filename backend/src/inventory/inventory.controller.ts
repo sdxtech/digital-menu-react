@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Body,
   Controller,
   Get,
@@ -18,6 +19,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AppRole } from '../auth/roles.constants';
 import { getUserSiteScope } from '../auth/site-scope';
+import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 import type { AuthenticatedRequest } from '../auth/types/authenticated-request.type';
 import {
   CreateInventoryReceiptDto,
@@ -35,7 +37,16 @@ import { InventoryService } from './inventory.service';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(AppRole.Storekeeper, AppRole.Superadmin)
 export class InventoryController {
-  constructor(private readonly inventory: InventoryService) {}
+  constructor(
+    private readonly inventory: InventoryService,
+    private readonly featureFlags: FeatureFlagsService,
+  ) {}
+
+  private async requireDashboardEnabled(req: AuthenticatedRequest) {
+    if (req.user.roles?.includes(AppRole.Superadmin)) return;
+    if (!(await this.featureFlags.getInventory()).enabled)
+      throw new ForbiddenException('Inventory dashboard is disabled.');
+  }
 
   private site(req: AuthenticatedRequest, query: InventoryQueryDto) {
     return this.inventory.resolveSite(getUserSiteScope(req.user) ?? query.site);
@@ -98,6 +109,7 @@ export class InventoryController {
     @Req() req: AuthenticatedRequest,
     @Query() query: InventoryDashboardQueryDto,
   ) {
+    await this.requireDashboardEnabled(req);
     return this.inventory.dashboardStock(await this.dashboardSite(req, query));
   }
 
@@ -107,6 +119,7 @@ export class InventoryController {
     @Req() req: AuthenticatedRequest,
     @Query() query: InventoryDashboardQueryDto,
   ) {
+    await this.requireDashboardEnabled(req);
     return this.inventory.dashboardTrend(
       await this.dashboardSite(req, query),
       query,
@@ -119,6 +132,7 @@ export class InventoryController {
     @Req() req: AuthenticatedRequest,
     @Query() query: InventoryDashboardQueryDto,
   ) {
+    await this.requireDashboardEnabled(req);
     return this.inventory.dashboardHistory(
       await this.dashboardSite(req, query),
       query,

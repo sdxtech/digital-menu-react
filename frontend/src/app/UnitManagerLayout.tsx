@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react'
+import { apiFetch } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import RoleLayout from './RoleLayout'
 
 const navItems = [
@@ -53,11 +56,21 @@ const navItems = [
 ]
 
 const UnitManagerLayout = () => {
+  const { accessToken } = useAuth()
+  const [inventoryEnabled, setInventoryEnabled] = useState(false)
+
+  useEffect(() => {
+    if (!accessToken) return
+    apiFetch<{ enabled: boolean }>('/feature-flags/inventory', undefined, accessToken)
+      .then((result) => setInventoryEnabled(result.enabled))
+      .catch(() => setInventoryEnabled(false))
+  }, [accessToken])
+
   return (
     <RoleLayout
       workspaceLabel="Unit Manager Workspace"
       defaultEmail="unit.manager@example.com"
-      navItems={navItems}
+      navItems={navItems.filter((item) => item.label !== 'Inventory Dashboard' || inventoryEnabled)}
     />
   )
 }
