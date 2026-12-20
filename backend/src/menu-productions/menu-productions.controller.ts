@@ -289,6 +289,28 @@ export class MenuProductionsController {
     );
   }
 
+  @Patch('batch/ingredient-sr-qty')
+  @Roles(AppRole.UnitManager, AppRole.Superadmin)
+  editIngredientSrQty(
+    @Req() req: AuthenticatedRequest,
+    @Body()
+    dto: {
+      qty: number;
+      sources: Array<{
+        menuId: string;
+        ingredientIndex: number;
+        qty: number;
+        version: string;
+      }>;
+    },
+  ) {
+    return this.menuProductions.editIngredientSrQty(
+      dto,
+      getUserSiteScope(req.user),
+      this.resolveUnitManagerAssignmentScope(req),
+    );
+  }
+
   @Patch(':id/approve')
   @Roles(AppRole.UnitManager, AppRole.Superadmin)
   approve(@Req() req: AuthenticatedRequest, @Param('id') id: string) {

@@ -44,6 +44,7 @@ import {
   MenuProduction,
   MenuProductionDocument,
   type DraftBatchChange,
+  type SrQuantityEdit,
   MenuProductionIngredientVendor,
   MenuProductionGroupSale,
   StoreRequestStatus,
@@ -54,6 +55,14 @@ import { WorkflowMailService } from '../mail/workflow-mail.service';
 import { SitesService } from '../sites/sites.service';
 
 type StoreRequestIngredient = {
+  editSources?: Array<{
+    menuId: string;
+    ingredientIndex: number;
+    qty: number;
+    originalQty: number;
+    version: string;
+    pending: boolean;
+  }>;
   ingredientType?: 'IT' | 'NMP';
   productCode: string;
   name: string;
@@ -1512,6 +1521,7 @@ export class MenuProductionsService implements OnModuleInit {
         {
           _id: id,
           isDraft: { $ne: true },
+          srQuantityEdit: { $exists: false },
           approvalStatus: 'pending',
           storeRequestStatus: 'not-requested',
         },
@@ -1543,7 +1553,7 @@ export class MenuProductionsService implements OnModuleInit {
             storeCancellationReason: 1,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean();
     if (!updated) throw new NotFoundException('Menu production not found');
@@ -1864,7 +1874,7 @@ export class MenuProductionsService implements OnModuleInit {
             storeCancellationReason: 1,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean();
     if (!updated) {
@@ -2555,7 +2565,7 @@ export class MenuProductionsService implements OnModuleInit {
           salesApprovedAt: 1,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!updated) {
       throw new NotFoundException(
@@ -3798,6 +3808,344 @@ export class MenuProductionsService implements OnModuleInit {
     );
   }
 
+  async editIngredientSrQty(
+    dto: {
+      qty: number;
+      sources: Array<{
+        menuId: string;
+        ingredientIndex: number;
+        qty: number;
+        version: string;
+      }>;
+    },
+    site?: string,
+    unitManagerId?: string,
+  ) {
+    if (
+      !dto ||
+      !Number.isFinite(dto.qty) ||
+      dto.qty < 0 ||
+      this.roundQuantity(dto.qty) !== dto.qty ||
+      !Array.isArray(dto.sources) ||
+      !dto.sources.length ||
+      !Number.isSafeInteger(
+        Math.round(dto.qty * 10 ** QUANTITY_DECIMAL_PLACES),
+      ) ||
+      dto.sources.some(
+        (source) =>
+          !source ||
+          typeof source.menuId !== 'string' ||
+          typeof source.version !== 'string' ||
+          !Number.isInteger(source.ingredientIndex) ||
+          source.ingredientIndex < 0 ||
+          !Number.isFinite(source.qty) ||
+          source.qty < 0,
+      )
+    ) {
+      throw new BadRequestException('Enter a valid non-negative SR quantity.');
+    }
+
+    const ids = [...new Set(dto.sources.map((source) => source.menuId))];
+    if (ids.some((id) => !Types.ObjectId.isValid(id)))
+      throw new BadRequestException('Invalid menu.');
+    const menus = await this.menuProductionModel.find({
+      _id: { $in: ids },
+      ...(site ? { site } : {}),
+    });
+    if (menus.length !== ids.length)
+      throw new BadRequestException('Menu unavailable.');
+    const first = menus[0];
+    const batch = await this.menuProductionModel
+      .find({
+        site: first.site,
+        productionDate: first.productionDate,
+        ...(first.productionCode
+          ? { productionCode: first.productionCode }
+          : { _id: first._id }),
+        isDraft: { $ne: true },
+      })
+
+      .lean();
+    const groups = await this.buildGroupedStoreRequestsFromMenus(batch, site);
+    const rows = groups.flatMap((group) =>
+      group.items.flatMap((item) => item.ingredients),
+    );
+    const target = rows.find((row) =>
+      row.editSources?.some(
+        (source) =>
+          source.menuId === dto.sources[0].menuId &&
+          source.ingredientIndex === dto.sources[0].ingredientIndex,
+      ),
+    );
+    if (!target) throw new BadRequestException('Ingredient unavailable.');
+    const normalize = (value?: string) => (value ?? '').trim().toLowerCase();
+    const isIt =
+      target.ingredientType === 'IT' ||
+      (!target.ingredientType &&
+        target.productCode.toUpperCase().startsWith('IT'));
+    const groupByPrice = batch.some(
+      (menu) => menu.costCalculationVersion === 2,
+    );
+    const contributors =
+      isIt && target.productCode.toUpperCase() !== 'NMP'
+        ? rows.filter(
+            (row) =>
+              normalize(row.productCode || row.name) ===
+                normalize(target.productCode || target.name) &&
+              normalize(row.unitOfMeasures) ===
+                normalize(target.unitOfMeasures) &&
+              normalize(row.vendor) === normalize(target.vendor) &&
+              (!groupByPrice || row.price === target.price),
+          )
+        : [target];
+    const expectedSources = contributors.flatMap(
+      (row) => row.editSources ?? [],
+    );
+    if (
+      expectedSources.length !== dto.sources.length ||
+      expectedSources.some(
+        (source) =>
+          !source.pending ||
+          !dto.sources.some(
+            (input) =>
+              input.menuId === source.menuId &&
+              input.ingredientIndex === source.ingredientIndex &&
+              input.version === source.version &&
+              input.qty === source.qty,
+          ),
+      )
+    ) {
+      throw new ConflictException(
+        'Menu changed. Reload before editing SR Qty.',
+      );
+    }
+    const normalizedUnitManagerId = this.normalizeOptionalUserId(unitManagerId);
+    if (
+      normalizedUnitManagerId &&
+      menus.some(
+        (menu) =>
+          menu.unitManagerId != null &&
+          menu.unitManagerId !== '' &&
+          String(menu.unitManagerId) !== normalizedUnitManagerId,
+      )
+    )
+      throw new BadRequestException(
+        'Menu is assigned to another Unit Manager.',
+      );
+    const scale = 10 ** QUANTITY_DECIMAL_PLACES;
+    const targetUnits = BigInt(Math.round(dto.qty * scale));
+    // Rebuild weights from the submitted recipe snapshot on every edit.
+    const originalWeights = dto.sources.map((source) => {
+      const original = expectedSources.find(
+        (item) =>
+          item.menuId === source.menuId &&
+          item.ingredientIndex === source.ingredientIndex,
+      )!.originalQty;
+      const units = Math.round(original * scale);
+      if (!Number.isSafeInteger(units) || units < 0)
+        throw new BadRequestException(
+          'Original ingredient quantity is invalid.',
+        );
+      return BigInt(units);
+    });
+    const originalTotal = originalWeights.reduce(
+      (sum, weight) => sum + weight,
+      0n,
+    );
+    const weights =
+      originalTotal > 0n ? originalWeights : originalWeights.map(() => 1n);
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0n);
+    const allocations = dto.sources.map((source, position) => {
+      const numerator = targetUnits * weights[position];
+      return {
+        source,
+        position,
+        units: numerator / totalWeight,
+        remainder: numerator % totalWeight,
+      };
+    });
+    const remainder = Number(
+      targetUnits - allocations.reduce((sum, item) => sum + item.units, 0n),
+    );
+    // Allocate whole micro-units by largest remainder, with stable tie-breaking.
+    const ranked = [...allocations].sort(
+      (left, right) =>
+        Number(right.remainder - left.remainder) ||
+        right.position - left.position,
+    );
+    for (const allocation of ranked.slice(0, remainder)) allocation.units += 1n;
+    const seen = new Set<string>();
+    for (const { source, units } of allocations) {
+      const menu = menus.find((item) => String(item._id) === source.menuId)!;
+      const key = `${source.menuId}/${source.ingredientIndex}`;
+      if (
+        seen.has(key) ||
+        !Number.isInteger(source.ingredientIndex) ||
+        source.ingredientIndex < 0 ||
+        !Number.isFinite(source.qty) ||
+        source.qty < 0
+      )
+        throw new BadRequestException('Invalid ingredient.');
+      seen.add(key);
+      if (
+        menu.approvalStatus !== 'pending' ||
+        (menu as unknown as { updatedAt: Date }).updatedAt.toISOString() !==
+          source.version
+      )
+        throw new ConflictException(
+          'Menu changed. Reload before editing SR Qty.',
+        );
+      menu.srQuantityOverrides = {
+        ...menu.srQuantityOverrides,
+        [String(source.ingredientIndex)]: Number(units) / scale,
+      };
+    }
+    const updatedGroups = await this.buildGroupedStoreRequestsFromMenus(
+      menus.map((menu) => menu.toObject()),
+      site,
+    );
+    for (const menu of menus) {
+      const calculated = updatedGroups
+        .flatMap((group) => group.items)
+        .find((item) => item.id === String(menu._id));
+      const cost = calculated?.estimatedCost;
+      if (cost == null || !Number.isFinite(cost))
+        throw new BadRequestException('Unable to calculate ingredient cost.');
+      menu.cost = cost;
+      menu.estimatedTotalCost = cost;
+      menu.estimatedCostPerPax = menu.portion > 0 ? cost / menu.portion : 0;
+    }
+    await this.commitSrQuantityEdit(menus, dto.sources);
+    return { success: true };
+  }
+
+  // Stage every target before publishing the commit decision on the anchor document.
+  // This journal supports standalone MongoDB and can finish an interrupted write on retry.
+  private async commitSrQuantityEdit(
+    menus: MenuProductionDocument[],
+    sources: Array<{ menuId: string; version: string }>,
+  ) {
+    const ordered = [...menus].sort((left, right) =>
+      String(left._id).localeCompare(String(right._id)),
+    );
+    const anchorId = String(ordered[0]._id);
+    const edit: SrQuantityEdit = {
+      id: new Types.ObjectId().toString(),
+      anchorId,
+      phase: 'preparing',
+      startedAt: Date.now(),
+      targets: ordered.map((menu) => ({
+        id: String(menu._id),
+        version: sources.find((source) => source.menuId === String(menu._id))!
+          .version,
+        values: {
+          srQuantityOverrides: menu.srQuantityOverrides!,
+          cost: menu.cost,
+          estimatedTotalCost: menu.estimatedTotalCost!,
+          estimatedCostPerPax: menu.estimatedCostPerPax!,
+        },
+      })),
+    };
+    try {
+      for (const target of edit.targets!) {
+        const claim = await this.menuProductionModel.updateOne(
+          {
+            _id: target.id,
+            updatedAt: new Date(target.version),
+            approvalStatus: 'pending',
+            srQuantityEdit: { $exists: false },
+          },
+          {
+            $set: {
+              srQuantityEdit:
+                target.id === anchorId ? edit : { id: edit.id, anchorId },
+            },
+          },
+          { timestamps: false },
+        );
+        if (claim.modifiedCount !== 1)
+          throw new ConflictException(
+            'Menu changed. Reload before editing SR Qty.',
+          );
+      }
+      const commit = await this.menuProductionModel.updateOne(
+        {
+          _id: anchorId,
+          'srQuantityEdit.id': edit.id,
+          'srQuantityEdit.phase': 'preparing',
+        },
+        { $set: { 'srQuantityEdit.phase': 'committed' } },
+        { timestamps: false },
+      );
+      if (commit.modifiedCount !== 1)
+        throw new ConflictException(
+          'SR Qty edit expired. Reload before editing.',
+        );
+    } catch (error) {
+      // Read the durable decision even if the commit response was lost.
+      const anchor = await this.menuProductionModel.findById(anchorId).lean();
+      if (
+        anchor?.srQuantityEdit?.id === edit.id &&
+        anchor.srQuantityEdit.phase === 'committed'
+      ) {
+        await this.finishSrQuantityEdit(anchor.srQuantityEdit);
+        return;
+      }
+      await this.menuProductionModel.updateMany(
+        { 'srQuantityEdit.id': edit.id },
+        { $unset: { srQuantityEdit: 1 } },
+        { timestamps: false },
+      );
+      throw error;
+    }
+    await this.finishSrQuantityEdit({ ...edit, phase: 'committed' });
+  }
+
+  private async finishSrQuantityEdit(edit: SrQuantityEdit) {
+    if (edit.phase === 'committed') {
+      // Retire the anchor last so recovery always retains the full committed payload.
+      const targets = [...(edit.targets ?? [])].sort(
+        (left, right) =>
+          Number(left.id === edit.anchorId) -
+          Number(right.id === edit.anchorId),
+      );
+      for (const target of targets) {
+        await this.menuProductionModel.updateOne(
+          { _id: target.id, 'srQuantityEdit.id': edit.id },
+          { $set: target.values, $unset: { srQuantityEdit: 1 } },
+        );
+      }
+      return;
+    }
+    if (edit.phase === 'preparing') {
+      if (Date.now() - (edit.startedAt ?? 0) < 60000)
+        throw new ConflictException(
+          'SR Qty is being saved. Please retry shortly.',
+        );
+      const aborted = await this.menuProductionModel.updateOne(
+        {
+          _id: edit.anchorId,
+          'srQuantityEdit.id': edit.id,
+          'srQuantityEdit.phase': 'preparing',
+        },
+        { $set: { 'srQuantityEdit.phase': 'aborted' } },
+        { timestamps: false },
+      );
+      if (!aborted.modifiedCount)
+        throw new ConflictException('SR Qty changed. Please retry.');
+    }
+    await this.menuProductionModel.updateMany(
+      { 'srQuantityEdit.id': edit.id, _id: { $ne: edit.anchorId } },
+      { $unset: { srQuantityEdit: 1 } },
+      { timestamps: false },
+    );
+    await this.menuProductionModel.updateOne(
+      { _id: edit.anchorId, 'srQuantityEdit.id': edit.id },
+      { $unset: { srQuantityEdit: 1 } },
+      { timestamps: false },
+    );
+  }
+
   async listStoreRequestSites() {
     const rawSites = await this.menuProductionModel.distinct('site', {
       approvalStatus: 'approved',
@@ -4189,9 +4537,39 @@ export class MenuProductionsService implements OnModuleInit {
       }
     >,
     requestedSite?: string,
-  ) {
+  ): Promise<StoreRequestGroup[]> {
     if (items.length === 0) {
       return [] as StoreRequestGroup[];
+    }
+
+    const pendingEdits = items.filter((item) => item.srQuantityEdit);
+    if (pendingEdits.length) {
+      for (const anchorId of new Set(
+        pendingEdits.map((item) => item.srQuantityEdit!.anchorId),
+      )) {
+        const anchor = await this.menuProductionModel.findById(anchorId).lean();
+        if (anchor?.srQuantityEdit)
+          await this.finishSrQuantityEdit(anchor.srQuantityEdit);
+        else
+          await this.menuProductionModel.updateMany(
+            {
+              'srQuantityEdit.anchorId': anchorId,
+              'srQuantityEdit.id': {
+                $in: pendingEdits
+                  .filter((item) => item.srQuantityEdit!.anchorId === anchorId)
+                  .map((item) => item.srQuantityEdit!.id),
+              },
+            },
+            { $unset: { srQuantityEdit: 1 } },
+            { timestamps: false },
+          );
+      }
+      const refreshed = await this.menuProductionModel
+        .find({
+          _id: { $in: items.map((item) => String(item._id ?? item.id)) },
+        })
+        .lean();
+      return this.buildGroupedStoreRequestsFromMenus(refreshed, requestedSite);
     }
 
     const creatorIds = Array.from(
@@ -4388,7 +4766,8 @@ export class MenuProductionsService implements OnModuleInit {
           const unitOfMeasures = ingredient.unitOfMeasures?.trim() ?? '';
           const baseQty = Number(ingredient.qty);
           const qty = this.roundQuantity(
-            (Number.isFinite(baseQty) ? baseQty : 0) * multiplier,
+            menu.srQuantityOverrides?.[String(index)] ??
+              (Number.isFinite(baseQty) ? baseQty : 0) * multiplier,
           );
           const production = resolveProductionQuantity(
             ingredient,
@@ -4425,7 +4804,9 @@ export class MenuProductionsService implements OnModuleInit {
                 : undefined;
           const storedIngredientCost = Number(selectedVendor?.ingredientCost);
           const ingredientCost =
-            Number.isFinite(storedIngredientCost) && storedIngredientCost >= 0
+            menu.srQuantityOverrides?.[String(index)] === undefined &&
+            Number.isFinite(storedIngredientCost) &&
+            storedIngredientCost >= 0
               ? storedIngredientCost
               : hasRecipeSnapshot && unitPrice !== undefined
                 ? qty * unitPrice
@@ -4510,6 +4891,22 @@ export class MenuProductionsService implements OnModuleInit {
           }
 
           return {
+            editSources: [
+              {
+                menuId: String(menu._id),
+                ingredientIndex: index,
+                qty,
+                originalQty: this.roundQuantity(
+                  (Number.isFinite(baseQty) ? baseQty : 0) * multiplier,
+                ),
+                version: (menu as unknown as { updatedAt?: Date }).updatedAt
+                  ? new Date(
+                      (menu as unknown as { updatedAt: Date }).updatedAt,
+                    ).toISOString()
+                  : '',
+                pending: menu.approvalStatus === 'pending',
+              },
+            ],
             ingredientType: isItIngredient ? 'IT' : ingredient.ingredientType,
             productCode,
             name,
@@ -4524,9 +4921,12 @@ export class MenuProductionsService implements OnModuleInit {
             plannedIngredientCost: ingredientCost,
           };
         });
-        estimatedCost =
-          estimatedCost ?? (hasEstimatedCost ? estimatedCostTotal : undefined);
+        estimatedCost = menu.srQuantityOverrides
+          ? estimatedCostTotal
+          : (estimatedCost ??
+            (hasEstimatedCost ? estimatedCostTotal : undefined));
         estimatedCostPerPax =
+          !menu.srQuantityOverrides &&
           Number.isFinite(storedEstimatedCostPerPax) &&
           storedEstimatedCostPerPax >= 0
             ? storedEstimatedCostPerPax
@@ -4718,7 +5118,7 @@ export class MenuProductionsService implements OnModuleInit {
         $inc: { seq: count },
         $setOnInsert: { key: MENU_PRODUCTION_CODE_COUNTER_KEY },
       },
-      { new: true, upsert: true, setDefaultsOnInsert: true },
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
     );
 
     if (!counter) {

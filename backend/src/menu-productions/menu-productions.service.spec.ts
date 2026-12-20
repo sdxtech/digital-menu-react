@@ -565,7 +565,7 @@ describe('MenuProductionsService sales input', () => {
         groupSales: { $exists: false },
       }),
       expect.any(Object),
-      { new: true },
+      { returnDocument: 'after' },
     );
   });
 
@@ -1107,7 +1107,7 @@ describe('MenuProductionsService batch approval flow', () => {
           storeRequestStatus: 'not-requested',
         }),
       }),
-      { new: true },
+      { returnDocument: 'after' },
     );
     expect(updateMany).not.toHaveBeenCalled();
     expect(notifications.createHierarchicalNotification).not.toHaveBeenCalled();
@@ -1380,7 +1380,7 @@ describe('MenuProductionsService rejected menu replacement', () => {
           salesInputBy: 1,
         }),
       }),
-      { new: true },
+      { returnDocument: 'after' },
     );
     expect(result).toEqual(updated);
     expect(menuFind).toHaveBeenCalledWith({
@@ -1563,7 +1563,7 @@ describe('MenuProductionsService rejected menu replacement', () => {
           storeRequestStatus: 'not-requested',
         },
       }),
-      { new: true },
+      { returnDocument: 'after' },
     );
   });
 
@@ -1630,7 +1630,7 @@ describe('MenuProductionsService rejected menu replacement', () => {
           storeRequestStatus: 'not-requested',
         },
       }),
-      { new: true },
+      { returnDocument: 'after' },
     );
   });
 
@@ -1963,7 +1963,7 @@ describe('Approved sales during Chef recipe revisions', () => {
     expect(model.findOneAndUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ salesApprovalStatus: 'approved' }),
       expect.any(Object),
-      { new: true },
+      { returnDocument: 'after' },
     );
     expect(notifications.createHierarchicalNotification).not.toHaveBeenCalled();
   });
@@ -2014,5 +2014,279 @@ describe('Approved sales during Chef recipe revisions', () => {
     expect(records[0].salesApprovalStatus).toBe('pending');
     expect(records[0].sellingQuantity).toBeUndefined();
     expect(mail.notifyMenuProductionsSubmitted).toHaveBeenCalled();
+  });
+});
+
+describe('MenuProductionsService SR quantity editing', () => {
+  const setup = (
+    quantities = [3, 7],
+    pending = true,
+    originalQuantities = quantities,
+  ) => {
+    const version = '2026-12-20T00:00:00.000Z';
+    const menus = quantities.map((qty, index) => ({
+      _id: `00000000000000000000000${index + 1}`,
+      unitManagerId: undefined as string | null | undefined,
+      site: 'SITE-A',
+      productionCode: 'BATCH-1',
+      productionDate: '2026-12-20',
+      approvalStatus: 'pending',
+      updatedAt: new Date(version),
+      portion: 10,
+      srQuantityOverrides: undefined as Record<string, number> | undefined,
+      save: jest.fn().mockResolvedValue(undefined),
+      toObject() {
+        return this;
+      },
+    }));
+    const sources = menus.map((menu, index) => ({
+      menuId: menu._id,
+      ingredientIndex: 0,
+      qty: quantities[index],
+      originalQty: originalQuantities[index],
+      version,
+      pending,
+    }));
+    const session = {
+      withTransaction: jest.fn(async (callback: () => Promise<void>) =>
+        callback(),
+      ),
+      endSession: jest.fn(),
+    };
+    const query = {
+      session: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue(menus),
+      then: (resolve: (value: unknown) => void) =>
+        Promise.resolve(menus).then(resolve),
+    };
+    const model = {
+      db: { startSession: jest.fn().mockResolvedValue(session) },
+      find: jest.fn().mockReturnValue(query),
+      updateOne: jest
+        .fn<Promise<{ modifiedCount: number }>, any[]>()
+        .mockResolvedValue({ modifiedCount: 1 }),
+      updateMany: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+      findById: jest
+        .fn()
+        .mockReturnValue({ lean: jest.fn().mockResolvedValue(null) }),
+    };
+    const service = new MenuProductionsService(
+      model as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const buildGroups = jest.spyOn(
+      service as unknown as {
+        buildGroupedStoreRequestsFromMenus: () => Promise<unknown>;
+      },
+      'buildGroupedStoreRequestsFromMenus',
+    );
+    buildGroups.mockResolvedValueOnce([
+      {
+        items: menus.map((menu, index) => ({
+          id: menu._id,
+          ingredients: [
+            {
+              ingredientType: 'IT',
+              productCode: 'IT001',
+              unitOfMeasures: 'KG',
+              vendor: 'Vendor',
+              price: 10,
+              editSources: [sources[index]],
+            },
+          ],
+        })),
+      },
+    ]);
+    buildGroups.mockResolvedValueOnce([
+      { items: menus.map((menu) => ({ id: menu._id, estimatedCost: 100 })) },
+    ]);
+    return { service, menus, sources, session, model };
+  };
+
+  it.each([undefined, null, '', '507f1f77bcf86cd799439011'])(
+    'allows SR quantity editing for the site UM when assignment is %s',
+    async (assignment) => {
+      const { service, menus, sources, model } = setup();
+      menus.forEach((menu) => {
+        menu.unitManagerId = assignment;
+      });
+      await expect(
+        service.editIngredientSrQty(
+          { qty: 15, sources },
+          'SITE-A',
+          '507f1f77bcf86cd799439011',
+        ),
+      ).resolves.toEqual({ success: true });
+      expect(model.updateOne).toHaveBeenCalled();
+    },
+  );
+
+  it('rejects an explicit assignment to a different UM before writing quantities', async () => {
+    const { service, menus, sources, model } = setup();
+    menus[0].unitManagerId = '507f1f77bcf86cd799439012';
+    await expect(
+      service.editIngredientSrQty(
+        { qty: 15, sources },
+        'SITE-A',
+        '507f1f77bcf86cd799439011',
+      ),
+    ).rejects.toThrow('assigned to another Unit Manager');
+    expect(model.updateOne).not.toHaveBeenCalled();
+  });
+
+  it('restores exact original quantities after an adjustment has been rounded', async () => {
+    const { service, menus, sources } = setup(
+      [7.142857, 17.857143],
+      true,
+      [10, 25],
+    );
+    await service.editIngredientSrQty({ qty: 35, sources }, 'SITE-A');
+    expect(menus.map((menu) => menu.srQuantityOverrides?.['0'])).toEqual([
+      10, 25,
+    ]);
+  });
+
+  it('uses original proportions when increasing a previously zeroed quantity', async () => {
+    const { service, menus, sources } = setup([0, 0], true, [10, 25]);
+    await service.editIngredientSrQty({ qty: 35, sources }, 'SITE-A');
+    expect(menus.map((menu) => menu.srQuantityOverrides?.['0'])).toEqual([
+      10, 25,
+    ]);
+  });
+
+  it('keeps zero original contributors at zero while distributing rounding remainders', async () => {
+    const { service, menus, sources } = setup([1, 1, 1, 0]);
+    await service.editIngredientSrQty({ qty: 0.000002, sources }, 'SITE-A');
+    expect(menus.map((menu) => menu.srQuantityOverrides?.['0'])).toEqual([
+      0, 0.000001, 0.000001, 0,
+    ]);
+  });
+
+  it('distributes a new total proportionally and persists every contributor on standalone MongoDB', async () => {
+    const { service, menus, sources, model } = setup();
+    await service.editIngredientSrQty({ qty: 15, sources }, 'SITE-A');
+    expect(menus.map((menu) => menu.srQuantityOverrides?.['0'])).toEqual([
+      4.5, 10.5,
+    ]);
+    expect(model.db.startSession).not.toHaveBeenCalled();
+    const writes = model.updateOne.mock.calls;
+    expect(
+      writes
+        .slice(0, 2)
+        .every(
+          (call) =>
+            call[0].approvalStatus === 'pending' &&
+            call[0].updatedAt instanceof Date,
+        ),
+    ).toBe(true);
+    expect(writes[2][1].$set['srQuantityEdit.phase']).toBe('committed');
+    expect(writes[3][0]._id).toBe(menus[1]._id);
+    expect(writes[3][1].$set.srQuantityOverrides).toEqual({ '0': 10.5 });
+    expect(writes[4][0]._id).toBe(menus[0]._id);
+    expect(writes[4][1].$set.srQuantityOverrides).toEqual({ '0': 4.5 });
+  });
+
+  it('splits zero starting quantities evenly and preserves the requested rounded total', async () => {
+    const { service, menus, sources } = setup([0, 0, 0]);
+    await service.editIngredientSrQty({ qty: 1, sources }, 'SITE-A');
+    expect(menus.map((menu) => menu.srQuantityOverrides?.['0'])).toEqual([
+      0.333333, 0.333333, 0.333334,
+    ]);
+  });
+
+  it('rejects a row with a contributor that is no longer pending', async () => {
+    const { service, menus, sources } = setup([3, 7], false);
+    await expect(
+      service.editIngredientSrQty({ qty: 15, sources }, 'SITE-A'),
+    ).rejects.toThrow('Menu changed');
+    expect(menus.every((menu) => menu.save.mock.calls.length === 0)).toBe(true);
+  });
+
+  it('rejects stale versions before saving any menu', async () => {
+    const { service, menus, sources } = setup();
+    await expect(
+      service.editIngredientSrQty(
+        {
+          qty: 15,
+          sources: sources.map((source) => ({ ...source, version: 'stale' })),
+        },
+        'SITE-A',
+      ),
+    ).rejects.toThrow('Menu changed');
+    expect(menus.every((menu) => menu.save.mock.calls.length === 0)).toBe(true);
+  });
+  it('releases staged locks without applying quantities if another menu changed during staging', async () => {
+    const { service, sources, model } = setup();
+    model.updateOne
+      .mockResolvedValueOnce({ modifiedCount: 1 })
+      .mockResolvedValueOnce({ modifiedCount: 0 });
+    await expect(
+      service.editIngredientSrQty({ qty: 15, sources }, 'SITE-A'),
+    ).rejects.toThrow('Menu changed');
+    expect(model.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ 'srQuantityEdit.id': expect.any(String) }),
+      { $unset: { srQuantityEdit: 1 } },
+      { timestamps: false },
+    );
+    expect(
+      model.updateOne.mock.calls.every(
+        (call) => !call[1].$set?.srQuantityOverrides,
+      ),
+    ).toBe(true);
+  });
+
+  it('retains a committed journal after a write failure and resumes all targets with the anchor last', async () => {
+    const { service, sources, model, menus } = setup();
+    model.updateOne
+      .mockResolvedValueOnce({ modifiedCount: 1 })
+      .mockResolvedValueOnce({ modifiedCount: 1 })
+      .mockResolvedValueOnce({ modifiedCount: 1 })
+      .mockRejectedValueOnce(new Error('connection interrupted'));
+    await expect(
+      service.editIngredientSrQty({ qty: 15, sources }, 'SITE-A'),
+    ).rejects.toThrow('connection interrupted');
+    expect(model.updateMany).not.toHaveBeenCalled();
+    const journal = model.updateOne.mock.calls[0][1].$set.srQuantityEdit;
+    const resume = service as unknown as {
+      finishSrQuantityEdit: (edit: unknown) => Promise<void>;
+    };
+    await resume.finishSrQuantityEdit({ ...journal, phase: 'committed' });
+    const resumed = model.updateOne.mock.calls.slice(-2);
+    expect(resumed[0][0]._id).toBe(menus[1]._id);
+    expect(resumed[1][0]._id).toBe(menus[0]._id);
+    expect(resumed[0][1].$set.srQuantityOverrides).toEqual({ '0': 10.5 });
+  });
+
+  it('keeps an active stage locked and releases an abandoned stage before allowing a retry', async () => {
+    const { service, model, menus } = setup();
+    const resume = service as unknown as {
+      finishSrQuantityEdit: (edit: unknown) => Promise<void>;
+    };
+    const edit = {
+      id: 'edit-1',
+      anchorId: menus[0]._id,
+      phase: 'preparing',
+      startedAt: Date.now(),
+    };
+    await expect(resume.finishSrQuantityEdit(edit)).rejects.toThrow(
+      'being saved',
+    );
+    expect(model.updateOne).not.toHaveBeenCalled();
+    await resume.finishSrQuantityEdit({
+      ...edit,
+      startedAt: Date.now() - 61000,
+    });
+    expect(model.updateOne.mock.calls[0][1].$set['srQuantityEdit.phase']).toBe(
+      'aborted',
+    );
+    expect(model.updateMany).toHaveBeenCalled();
+    expect(model.updateOne.mock.calls[1][1]).toEqual({
+      $unset: { srQuantityEdit: 1 },
+    });
   });
 });

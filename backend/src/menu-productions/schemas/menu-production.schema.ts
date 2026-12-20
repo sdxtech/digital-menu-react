@@ -49,6 +49,23 @@ export type MenuProductionIngredientVendor = {
   ingredientCost?: number;
 };
 
+export type SrQuantityEdit = {
+  id: string;
+  anchorId: string;
+  phase?: 'preparing' | 'committed' | 'aborted';
+  startedAt?: number;
+  targets?: Array<{
+    id: string;
+    version: string;
+    values: {
+      srQuantityOverrides: Record<string, number>;
+      cost: number;
+      estimatedTotalCost: number;
+      estimatedCostPerPax: number;
+    };
+  }>;
+};
+
 export type DraftBatchChange =
   | { kind: 'delete' }
   | { kind: 'replace'; stage: string }
@@ -58,6 +75,12 @@ export type DraftBatchChange =
 export class MenuProduction {
   @Prop({ type: Number })
   costCalculationVersion?: number;
+
+  @Prop({ type: Object })
+  srQuantityOverrides?: Record<string, number>;
+
+  @Prop({ type: Object })
+  srQuantityEdit?: SrQuantityEdit;
 
   @Prop({ type: Object })
   recipeSnapshot?: { portionSize?: number; ingredients: RecipeIngredient[] };
