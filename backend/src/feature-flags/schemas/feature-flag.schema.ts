@@ -8,7 +8,7 @@ export class FeatureFlag {
   @Prop({ required: true, trim: true, unique: true })
   key: string;
 
-  @Prop({ required: true, default: true })
+  @Prop({ required: true, default: false })
   enabled: boolean;
 }
 

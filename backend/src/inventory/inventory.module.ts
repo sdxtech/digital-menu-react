@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module';
+import { FeatureFlagsModule } from '../feature-flags/feature-flags.module';
 import { RawMaterialsModule } from '../raw-materials/raw-materials.module';
 import { UnitOfMeasuresModule } from '../unit-of-measures/unit-of-measures.module';
 import { Site, SiteSchema } from '../sites/schemas/site.schema';
@@ -20,6 +21,7 @@ import {
 @Module({
   imports: [
     AuthModule,
+    FeatureFlagsModule,
     RawMaterialsModule,
     UnitOfMeasuresModule,
     MongooseModule.forFeature([
