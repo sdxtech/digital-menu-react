@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ProfileMasterModule } from './profile-master';
 import { MongooseModule } from '@nestjs/mongoose';
 import { RawMaterialsController } from './raw-materials.controller';
 import { RawMaterialsService } from './raw-materials.service';
@@ -14,6 +15,7 @@ import { NotificationsModule } from '../notifications/notifications.module'; // 
 
 @Module({
   imports: [
+    ProfileMasterModule,
     MongooseModule.forFeature([
       { name: RawMaterial.name, schema: RawMaterialSchema },
       {

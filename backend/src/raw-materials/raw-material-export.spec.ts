@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { nutrientNames } from './nutrition';
 import { RawMaterialsService } from './raw-materials.service';
 import { RawMaterialsController } from './raw-materials.controller';
 import { AppRole } from '../auth/roles.constants';
@@ -11,6 +12,7 @@ describe('Raw material Excel export', () => {
     vendor: index === 0 ? undefined : 'Master vendor',
     unitOfMeasures: 'KG',
     price: index === 1 ? undefined : index,
+    nutrition: index === 0 ? { Energy: 0, Protein: 2.5 } : undefined,
   }));
 
   const setup = () => {
@@ -66,12 +68,18 @@ describe('Raw material Excel export', () => {
       'Vendor',
       'Unit of Measures',
       'Price',
+      'Category',
+      'Allergen',
+      ...nutrientNames,
     ]);
     expect(sheet.getCell('A2').value).toBe('00000');
     expect(sheet.getCell('C2').value).toBe('');
     expect(sheet.getCell('E2').value).toBe(0);
     expect(sheet.getCell('E3').value).toBeNull();
     expect(close).toHaveBeenCalled();
+    expect(sheet.getCell('H2').value).toBe(0);
+    expect(sheet.getCell('I2').value).toBe(2.5);
+    expect(sheet.getCell('H3').value).toBeNull();
   });
 
   it.each(['Rice (premium)', '00000'])(

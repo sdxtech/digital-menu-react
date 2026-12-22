@@ -3,6 +3,7 @@ import {
   IsArray,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Min,
@@ -24,7 +25,25 @@ export class RawMaterialSpecificConversionDto {
   conversionFactor: number;
 }
 
-export class CreateRawMaterialDto {
+export class RawMaterialProfileDto {
+  @IsOptional()
+  @IsString()
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  allergen?: string;
+
+  @IsOptional()
+  @IsObject()
+  nutrition?: Record<string, number>;
+
+  @IsOptional()
+  @IsObject()
+  nutritionUnits?: Record<string, string>;
+}
+
+export class CreateRawMaterialDto extends RawMaterialProfileDto {
   @IsString()
   @IsNotEmpty()
   productCode: string;
