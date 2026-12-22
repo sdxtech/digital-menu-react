@@ -1,3 +1,4 @@
+import IngredientSummaryAction from '../components/IngredientSummaryAction'
 import RecipeCategoryFilter from '../components/RecipeCategoryFilter'
 import LoadingTableBody from '../components/LoadingTableBody'
 import { applyProductionTableFilters } from '../lib/production-table-query'
@@ -88,6 +89,7 @@ type Recipe = {
 }
 
 type StoreRequestIngredient = {
+  editSources?: import('../lib/store-request-summary').StoreRequestSummaryIngredient['editSources']
   prodQty?: number
   prodUomCode?: string
   ingredientType?: 'IT' | 'NMP'
@@ -1585,8 +1587,8 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
                                 </section>
                                 <section>
                                   <h3 className="text-sm font-semibold text-foreground">Ingredient summary</h3>
-                                  <div className="mt-3 overflow-hidden rounded-md border border-border bg-white">
-                                    <table className="dm-table !w-full !table-fixed text-sm [&_td]:!whitespace-normal [&_th]:!whitespace-normal">
+                                  <div className="mt-3 overflow-x-auto rounded-md border border-border bg-white">
+                                    <table className="dm-table !w-full !min-w-[1280px] !table-fixed text-sm [&_td]:!whitespace-normal [&_th]:!whitespace-normal">
                                       <thead className="bg-background">
                                         <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
                                           <th className="px-3 py-3 font-semibold">No</th>
@@ -1596,14 +1598,14 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
                                           <th className="px-3 py-3 font-semibold">Unit</th>
                                           <th className="px-3 py-3 font-semibold">Vendor</th>
                                           <th className="px-3 py-3 font-semibold">Price</th>
-                                          <th className="px-3 py-3 font-semibold">Ingredient Cost</th>
+                                          <th className="px-3 py-3 font-semibold">Ingredient Cost</th><th className="w-[184px] px-3 py-3 font-semibold">Action</th>
                                         </tr>
                                       </thead>
                                       <tbody>
                                         {summaryItems.length === 0 ? (
                                           <tr className="border-t border-border">
                                             <td
-                                              colSpan={8}
+                                              colSpan={9}
                                               className="px-4 py-6 text-center text-muted"
                                             >
                                               No ingredient summary available.
@@ -1611,31 +1613,33 @@ const SuperadminApprovalCentersPage = ({ corporateOnly = false }: { corporateOnl
                                           </tr>
                                         ) : (
                                           summaryItems.map((ingredient, idx) => (
-                                            <tr
-                                              key={`${ingredient.productCode}-${ingredient.unitOfMeasures}-${idx}`}
-                                              className="border-t border-border"
-                                            >
-                                              <td className="px-3 py-3 text-sm text-muted">
-                                                {idx + 1}
-                                              </td>
-                                              <td className="break-all px-3 py-3">
-                                                {ingredient.productCode}
-                                              </td>
-                                              <td className="break-words px-3 py-3 font-medium">
-                                                {ingredient.name}
-                                              </td>
-                                              <td className="px-3 py-3">
-                                                {formatQuantity(ingredient.qty)}
-                                              </td>
-                                              <td className="break-words px-3 py-3">
-                                                {formatUnitLabel(
-                                                  ingredient.unitOfMeasures,
-                                                )}
-                                              </td>
-                                              <td className="break-words px-3 py-3">{ingredient.vendor ?? '-'}</td>
-                                              <td className="break-words px-3 py-3 font-medium">{formatPrice(ingredient.price, costDigits)}</td>
-                                              <td className="break-words px-3 py-3 font-medium">{formatPrice(ingredient.ingredientCost, costDigits)}</td>
-                                            </tr>
+                                            <IngredientSummaryAction key={`${ingredient.productCode}-${ingredient.unitOfMeasures}-${idx}`} ingredient={ingredient} accessToken={accessToken} onSaved={fetchApprovals} formatQuantity={formatQuantity}>
+                                              {({ quantityCell, actionCell }) => (
+                                                <tr
+                                                  className="border-t border-border"
+                                                >
+                                                  <td className="px-3 py-3 text-sm text-muted">
+                                                    {idx + 1}
+                                                  </td>
+                                                  <td className="break-all px-3 py-3">
+                                                    {ingredient.productCode}
+                                                  </td>
+                                                  <td className="break-words px-3 py-3 font-medium">
+                                                    {ingredient.name}
+                                                  </td>
+                                                  {quantityCell}
+                                                  <td className="break-words px-3 py-3">
+                                                    {formatUnitLabel(
+                                                      ingredient.unitOfMeasures,
+                                                    )}
+                                                  </td>
+                                                  <td className="break-words px-3 py-3">{ingredient.vendor ?? '-'}</td>
+                                                  <td className="break-words px-3 py-3 font-medium">{formatPrice(ingredient.price, costDigits)}</td>
+                                                  <td className="break-words px-3 py-3 font-medium">{formatPrice(ingredient.ingredientCost, costDigits)}</td>
+                                                  {actionCell}
+                                                </tr>
+                                              )}
+                                            </IngredientSummaryAction>
                                           ))
                                         )}
                                       </tbody>

@@ -1,4 +1,5 @@
 import StorekeeperProductionInformation from '../components/StorekeeperProductionInformation'
+import { downloadStorekeeperSpreadsheet, storekeeperRequestFilename, storekeeperBulkFilename } from '../lib/storekeeper-excel-export'
 import type { SummaryPrintMenu } from '../lib/ingredient-summary-print'
 import { buildIngredientSummaryExportRows } from '../lib/ingredient-summary-export'
 import { productionQuantityExportCells } from '../lib/production-quantity-export'
@@ -20,7 +21,6 @@ import {
 import { formatUnitLabel } from '../lib/unit-of-measures'
 import { useAuth } from '../lib/auth'
 import {
-  downloadSpreadsheet,
   toSpreadsheetDate,
   toSpreadsheetSrQuantity,
   type SpreadsheetCell,
@@ -543,10 +543,10 @@ const StorekeeperPage = () => {
 
     const summaryRows = buildIngredientSummaryExportRows([group])
 
-    downloadSpreadsheet(`SR-${formatProductionDate(group.date)}.xlsx`, [
+    downloadStorekeeperSpreadsheet(storekeeperRequestFilename(group.date), [
       { name: 'Store Request', rows },
       { name: 'Ingredient Summary', rows: summaryRows },
-    ], undefined, undefined, [group])
+    ], [group])
   }
 
   const openBulkExportModal = () => {
@@ -599,10 +599,8 @@ const StorekeeperPage = () => {
         ...group,
         site: group.site ?? user?.siteName ?? user?.site ?? '',
       }))
-      const exported = await downloadSpreadsheet(
-        bulkExportStartDate === bulkExportEndDate
-          ? `SR-${formatProductionDate(bulkExportStartDate)}.xlsx`
-          : `SR-${formatProductionDate(bulkExportStartDate)}-sd-${formatProductionDate(bulkExportEndDate)}.xlsx`,
+      const exported = await downloadStorekeeperSpreadsheet(
+        storekeeperBulkFilename(bulkExportStartDate, bulkExportEndDate),
         [
           {
             name: 'Store Requests',
@@ -613,9 +611,10 @@ const StorekeeperPage = () => {
             rows: buildIngredientSummaryExportRows(namedExportGroups, true),
           },
         ],
-        undefined,
+        namedExportGroups,
         bulkExportFormat,
-        exportGroups,
+        undefined,
+        true,
       )
       if (!exported) return
       setActionMessage(

@@ -2,6 +2,39 @@ import { MenuProductionsService } from './menu-productions.service';
 import { resolveProductionQuantity } from './production-quantity';
 
 describe('MPR production quantities', () => {
+  it.each([0, 3, 9, 6])('uses persisted SR overrides for production detail and summary: %s', async (qty) => {
+    const service = new MenuProductionsService(
+      {} as never, {} as never,
+      { find: () => ({ lean: () => Promise.resolve([]) }) } as never,
+      {} as never, {} as never, {} as never,
+      { findLookupsByNormalizedCodes: jest.fn().mockResolvedValue([]) } as never,
+    );
+    const ingredient = {
+      productCode: 'IT001', name: 'Rice', unitOfMeasures: 'KG',
+      qty: 1, prodQty: 1000, prodUomCode: 'GR',
+    };
+    const groups = await service['buildGroupedStoreRequestsFromMenus']([{
+      portion: 60,
+      srQuantityOverrides: { '0': qty },
+      recipeSnapshot: { portionSize: 10, ingredients: [ingredient] },
+    }]);
+    expect(groups[0].items[0].ingredients[0]).toMatchObject({ qty, prodQty: qty * 1000 });
+    expect(groups[0].summary[0]).toMatchObject({ qty, prodQty: qty * 1000 });
+    expect(ingredient.prodQty).toBe(1000);
+  });
+
+  it('resolves overridden legacy and zero-base quantities using conversions', () => {
+    expect(resolveProductionQuantity({ qty: 0, unitOfMeasures: 'KG', prodQty: 0, prodUomCode: 'GR' }, 6, undefined, 0))
+      .toEqual({ prodQty: 0, prodUomCode: 'GR' });
+    const material = { specificConversions: [{ prodUomCode: 'GR', srUomCode: 'KG', conversionFactor: 1000 }] };
+    for (const qty of [0, 1]) {
+      expect(resolveProductionQuantity({ qty, unitOfMeasures: 'KG' }, 6, material, 3))
+        .toEqual({ prodQty: 3000, prodUomCode: 'GR' });
+    }
+    expect(resolveProductionQuantity({ qty: 0, unitOfMeasures: 'KG' }, 6, undefined, 3).prodQty)
+      .toBeUndefined();
+  });
+
   it.each([false, true])(
     'merges incomplete production data without partial totals (reverse=%s)',
     async (reverse) => {
