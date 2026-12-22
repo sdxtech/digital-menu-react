@@ -4776,6 +4776,7 @@ export class MenuProductionsService implements OnModuleInit {
               productCode.toUpperCase() !== 'NMP'
               ? materialByCode.get(productCode.toLowerCase())
               : undefined,
+            menu.srQuantityOverrides?.[String(index)],
           );
           const prodQty =
             production.prodQty === undefined
