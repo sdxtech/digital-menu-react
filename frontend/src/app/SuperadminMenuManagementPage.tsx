@@ -1,3 +1,6 @@
+import { type Nutrition } from '../lib/raw-material-nutrition'
+import RawMaterialDialog, { type RawMaterialForm } from '../components/RawMaterialDialog'
+import ProfileMasterList from '../components/ProfileMasterList'
 import RecipeDraftAudit, { type RecipeDraftAttribution } from '../components/RecipeDraftAudit'
 import LoadingTableBody from '../components/LoadingTableBody'
 import PageHeading from '../components/PageHeading'
@@ -53,6 +56,8 @@ type MenuManagementTab =
   | 'raw-materials'
   | 'categories'
   | 'group-by'
+  | 'nutrition'
+  | 'allergen'
 
 type RecipeIngredient = {
   ingredientType?: 'IT' | 'NMP'
@@ -111,6 +116,10 @@ type Category = {
 }
 
 type RawMaterialApi = {
+  category?: string
+  allergen?: string
+  nutrition?: Nutrition
+  nutritionUnits?: Nutrition<string>
   id?: string
   _id?: string
   productCode?: string
@@ -122,6 +131,10 @@ type RawMaterialApi = {
 }
 
 type RawMaterial = {
+  category: string
+  allergen: string
+  nutrition: Nutrition
+  nutritionUnits: Nutrition<string>
   id: string
   productCode: string
   name: string
@@ -180,11 +193,6 @@ type CategoryForm = {
   isActive: boolean
 }
 
-type RawMaterialForm = {
-  productCode: string
-  name: string
-  unitOfMeasures: string
-}
 
 type RawMaterialPriceUploadResult = {
   mode: 'master' | 'vendor' | 'mixed'
@@ -222,6 +230,8 @@ const menuManagementTabs: Array<{
   { id: 'raw-materials', label: 'Raw Material Data', icon: 'bi-box-seam' },
   { id: 'categories', label: 'Categories', icon: 'bi-tags' },
   { id: 'group-by', label: 'Group By', icon: 'bi-collection' },
+  { id: 'nutrition', label: 'List of Nutrition', icon: 'bi-heart-pulse' },
+  { id: 'allergen', label: 'List of Allergen', icon: 'bi-exclamation-circle' },
 ]
 
 const isMenuManagementTab = (value: string | null): value is MenuManagementTab =>
@@ -242,6 +252,9 @@ const emptyCategoryForm: CategoryForm = {
 }
 
 const emptyRawMaterialForm: RawMaterialForm = {
+  category: '',
+  allergens: [],
+  nutrients: [],
   productCode: '',
   name: '',
   unitOfMeasures: '',
@@ -287,6 +300,10 @@ const mapCategory = (item: CategoryApi): Category => ({
 })
 
 const mapRawMaterial = (item: RawMaterialApi): RawMaterial => ({
+  category: item.category ?? '',
+  allergen: item.allergen ?? '',
+  nutrition: item.nutrition ?? {},
+  nutritionUnits: item.nutritionUnits ?? {},
   id: item.id ?? item._id ?? '',
   productCode: item.productCode ?? '',
   name: item.name ?? '',
@@ -1665,6 +1682,7 @@ const SuperadminMenuManagementPage = () => {
       document.removeEventListener('keydown', closeOnEscape)
     }
   }, [rawMaterialActionsOpen])
+  const [rawMaterialReadOnly, setRawMaterialReadOnly] = useState(false)
   const [rawMaterialModalOpen, setRawMaterialModalOpen] = useState(false)
   const [rawMaterialUnitOptions, setRawMaterialUnitOptions] = useState<string[]>([])
   const [rawMaterialUnitsLoading, setRawMaterialUnitsLoading] = useState(false)
@@ -2637,6 +2655,7 @@ const SuperadminMenuManagementPage = () => {
   }, [accessToken, rawMaterialModalOpen, rawMaterialUnitsRetry])
 
   const openCreateRawMaterial = () => {
+    setRawMaterialReadOnly(false)
     setEditingRawMaterialId(null)
     setRawMaterialForm(emptyRawMaterialForm)
     setRawMaterialFormError('')
@@ -2644,9 +2663,15 @@ const SuperadminMenuManagementPage = () => {
     setRawMaterialModalOpen(true)
   }
 
-  const startEditRawMaterial = (rawMaterial: RawMaterial) => {
+  const startEditRawMaterial = (rawMaterial: RawMaterial, readOnly = false) => {
+    setRawMaterialReadOnly(readOnly)
     setEditingRawMaterialId(rawMaterial.id)
     setRawMaterialForm({
+      category: rawMaterial.category,
+      allergens: rawMaterial.allergen.split(/\r?\n/).filter(Boolean),
+      nutrients: Object.keys(rawMaterial.nutrition).filter((name) => rawMaterial.nutrition[name] != null).map((name) => ({
+        name, quantity: String(rawMaterial.nutrition[name]), unit: rawMaterial.nutritionUnits[name] ?? '',
+      })),
       productCode: rawMaterial.productCode,
       name: rawMaterial.name,
       unitOfMeasures: rawMaterial.unitOfMeasures,
@@ -2662,17 +2687,25 @@ const SuperadminMenuManagementPage = () => {
     setRawMaterialFormError('')
   }
 
-  const updateRawMaterialForm = (
-    field: keyof RawMaterialForm,
-    value: string,
-  ) => {
-    setRawMaterialForm((prev) => ({ ...prev, [field]: value }))
-  }
-
   const saveRawMaterial = async () => {
-    if (!accessToken) return
+    if (!accessToken || rawMaterialReadOnly) return
+    const { nutrients, allergens } = rawMaterialForm
+    if (nutrients.some(({ quantity }) => !quantity.trim() || !Number.isFinite(Number(quantity)) || Number(quantity) < 0)) {
+      setRawMaterialFormError('Enter a non-negative quantity for each nutrient.')
+      return
+    }
+    if (allergens.some((value) => !value.trim())) {
+      setRawMaterialFormError('Enter an allergen name or remove the empty row.')
+      return
+    }
     const payload = {
       productCode: rawMaterialForm.productCode.trim(),
+      category: rawMaterialForm.category.trim() || (editingRawMaterialId ? '' : undefined),
+      allergen: allergens.map((value) => value.trim()).join('\n') || (editingRawMaterialId ? '' : undefined),
+      nutrition: editingRawMaterialId || nutrients.length
+        ? Object.fromEntries(nutrients.map(({ name, quantity }) => [name, Number(quantity)])) : undefined,
+      nutritionUnits: editingRawMaterialId || nutrients.length
+        ? Object.fromEntries(nutrients.map(({ name, unit }) => [name, unit.trim()])) : undefined,
       name: rawMaterialForm.name.trim(),
       unitOfMeasures: rawMaterialForm.unitOfMeasures.trim(),
     }
@@ -3270,132 +3303,15 @@ const SuperadminMenuManagementPage = () => {
           </div>
         ) : null}
 
-        {rawMaterialModalOpen ? (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-            <div
-              className="w-full max-w-2xl rounded-md border border-border bg-surface p-6 shadow-xl"
-              role="dialog"
-              aria-modal="true"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="font-semibold text-foreground">
-                    {editingRawMaterialId
-                      ? 'Edit raw material'
-                      : 'Create raw material'}
-                  </h3>
-                  <p className="mt-1 text-xs text-muted">
-                    Raw material data
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeRawMaterialModal}
-                  className="rounded-md border border-border bg-background px-3 py-2 text-xs font-semibold text-primary"
-                >
-                  Close
-                </button>
-              </div>
-
-              <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="text-sm font-medium text-foreground">
-                    Product name
-                  </label>
-                  <input
-                    type="text"
-                    value={rawMaterialForm.name}
-                    onChange={(event) =>
-                      updateRawMaterialForm('name', event.target.value)
-                    }
-                    placeholder="Example: Oat Milk"
-                    className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-3 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                  />
-                </div>
-                <div>
-                  <label className="text-sm font-medium text-foreground">
-                    Product code
-                  </label>
-                  <input
-                    type="text"
-                    value={rawMaterialForm.productCode}
-                    onChange={(event) =>
-                      updateRawMaterialForm('productCode', event.target.value)
-                    }
-                    placeholder="Example: RM-001"
-                    className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-3 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                  />
-                </div>
-                <div>
-                  <label className="text-sm font-medium text-foreground">
-                    Unit of Measures
-                  </label>
-                  <select
-                    value={rawMaterialForm.unitOfMeasures}
-                    disabled={rawMaterialUnitsLoading}
-                    onChange={(event) =>
-                      updateRawMaterialForm(
-                        'unitOfMeasures',
-                        event.target.value,
-                      )
-                    }
-                    className="mt-2 w-full rounded-2xl border border-border bg-white px-4 py-3 text-sm shadow-sm outline-none focus:border-accent-blue focus:ring-4 focus:ring-accent-blue/20"
-                  >
-                    <option value="">{rawMaterialUnitsLoading ? 'Loading SR UOM...' : 'Select a unit'}</option>
-                    {rawMaterialForm.unitOfMeasures &&
-                    !rawMaterialUnitOptions.includes(rawMaterialForm.unitOfMeasures) ? (
-                      <option value={rawMaterialForm.unitOfMeasures}>
-                        {formatUnitLabel(rawMaterialForm.unitOfMeasures)}
-                      </option>
-                    ) : null}
-                    {rawMaterialUnitOptions.map((code) => (
-                      <option key={code} value={code}>
-                        {formatUnitLabel(code)}
-                      </option>
-                    ))}
-                  </select>
-                  {rawMaterialUnitsError ? (
-                    <div role="alert" className="mt-2 text-xs text-red-600">
-                      {rawMaterialUnitsError}
-                      <button
-                        type="button"
-                        className="ml-2 underline"
-                        onClick={() => setRawMaterialUnitsRetry((value) => value + 1)}
-                      >
-                        Try again
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-
-              {rawMaterialFormError ? (
-                <p className="mt-4 text-xs font-medium text-red-600">
-                  {rawMaterialFormError}
-                </p>
-              ) : null}
-
-              <div className="mt-6 flex flex-wrap gap-2 border-t border-border pt-5">
-                {editingRawMaterialId ? (
-                  <ActionButton
-                    action="save"
-                    onClick={saveRawMaterial}
-                    className="flex-1"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={saveRawMaterial}
-                    className="flex-1 rounded-md bg-primary px-4 py-3 text-sm font-semibold text-white"
-                  >
-                    Create raw material
-                  </button>
-                )}
-                <ActionButton action="cancel" onClick={closeRawMaterialModal} />
-              </div>
-            </div>
-          </div>
-        ) : null}
+        {rawMaterialModalOpen && (
+          <RawMaterialDialog
+            form={rawMaterialForm} onChange={setRawMaterialForm}
+            mode={rawMaterialReadOnly ? 'details' : editingRawMaterialId ? 'edit' : 'create'}
+            units={rawMaterialUnitOptions} unitsLoading={rawMaterialUnitsLoading}
+            unitsError={rawMaterialUnitsError} retryUnits={() => setRawMaterialUnitsRetry((n) => n + 1)}
+            error={rawMaterialFormError} onClose={closeRawMaterialModal} onSave={saveRawMaterial}
+          />
+        )}
 
         {rawMaterialImportOpen ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -4401,6 +4317,14 @@ const SuperadminMenuManagementPage = () => {
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
+                              onClick={() => startEditRawMaterial(rawMaterial, true)}
+                              className="rounded-md border border-border bg-background p-2 text-muted"
+                              aria-label="Raw material details" title="Details"
+                            >
+                              <i className="bi bi-eye text-base" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => startEditRawMaterial(rawMaterial)}
                               className="rounded-md border border-border bg-background p-2 text-muted transition hover:bg-primary-soft hover:text-primary"
                               aria-label="Edit raw material"
@@ -4592,6 +4516,8 @@ const SuperadminMenuManagementPage = () => {
         ) : null}
 
         {activeTab === 'group-by' ? <SuperadminGroupByManagement /> : null}
+        {activeTab === 'nutrition' && <ProfileMasterList key="nutrition" kind="nutrition" />}
+        {activeTab === 'allergen' && <ProfileMasterList key="allergen" kind="allergen" />}
         </div>
       </div>
     </div>

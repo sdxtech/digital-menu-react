@@ -60,6 +60,18 @@ export class RawMaterial {
   @Prop({ type: Number })
   price?: number;
 
+  @Prop({ trim: true })
+  category?: string;
+
+  @Prop({ trim: true })
+  allergen?: string;
+
+  @Prop({ type: Map, of: Number })
+  nutrition?: Record<string, number>;
+
+  @Prop({ type: Map, of: String })
+  nutritionUnits?: Record<string, string>;
+
   @Prop({ type: Map, of: String, default: {} })
   extraFields: Record<string, string>;
 }

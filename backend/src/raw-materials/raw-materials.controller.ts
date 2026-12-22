@@ -60,6 +60,10 @@ export class RawMaterialsController {
     @Req() req: AuthenticatedRequest,
   ) {
     const newMaterial = await this.rawMaterials.create({
+      nutritionUnits: dto.nutritionUnits,
+      category: dto.category,
+      allergen: dto.allergen,
+      nutrition: dto.nutrition,
       productCode: dto.productCode,
       name: dto.name,
       unitOfMeasures: dto.unitOfMeasures,
@@ -275,11 +279,15 @@ export class RawMaterialsController {
   @Roles(AppRole.Chef, AppRole.Superadmin)
   update(@Param('id') id: string, @Body() dto: UpdateRawMaterialDto) {
     return this.rawMaterials.updateById(id, {
+      nutritionUnits: dto.nutritionUnits,
+      category: dto.category,
+      allergen: dto.allergen,
+      nutrition: dto.nutrition,
       productCode: dto.productCode,
       name: dto.name,
       unitOfMeasures: dto.unitOfMeasures,
-      baseUnitOfMeasures: dto.baseUnitOfMeasures,
-      conversionFactor: dto.conversionFactor,
+      ...(dto.baseUnitOfMeasures !== undefined && { baseUnitOfMeasures: dto.baseUnitOfMeasures }),
+      ...(dto.conversionFactor !== undefined && { conversionFactor: dto.conversionFactor }),
       ...(dto.specificConversions !== undefined
         ? { specificConversions: dto.specificConversions }
         : {}),

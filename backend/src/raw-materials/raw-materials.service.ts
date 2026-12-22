@@ -6,6 +6,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import ExcelJS from 'exceljs';
+import { ProfileMasterService } from './profile-master';
 import {
   RawMaterial,
   RawMaterialDocument,
@@ -22,7 +23,13 @@ import type {
   RawMaterialPriceUpdateMode,
 } from './raw-material-price-update.types';
 
+import { nutrientNames, type Nutrition } from './nutrition';
+
 export type RawMaterialUpsertInput = {
+  category?: string;
+  allergen?: string;
+  nutrition?: Nutrition;
+  nutritionUnits?: Record<string, string>;
   productCode: string;
   name: string;
   unitOfMeasures: string;
@@ -90,9 +97,54 @@ export class RawMaterialsService {
     @InjectModel(Recipe.name)
     private readonly recipeModel: Model<RecipeDocument>,
     private readonly sites: SitesService,
+    private readonly profileMaster?: ProfileMasterService,
   ) {}
 
+  private async validateProfile(input: RawMaterialUpsertInput, previous?: { nutrition?: Record<string, number>; nutritionUnits?: Record<string, string>; allergen?: string }) {
+    if (!this.profileMaster) return;
+    if (input.nutrition === undefined && input.allergen === undefined) return;
+    const nutrients = await this.profileMaster.list('nutrition');
+    const allergens = await this.profileMaster.list('allergen');
+    for (const name of Object.keys(input.nutrition ?? {})) {
+      const existing = Object.prototype.hasOwnProperty.call(previous?.nutrition ?? {}, name);
+      const master = nutrients.find((entry) => entry.name === name && entry.isActive);
+      if (!existing && !master) throw new BadRequestException('Nutrient is inactive or unavailable.');
+      input.nutritionUnits ??= {};
+      input.nutritionUnits[name] = existing ? previous?.nutritionUnits?.[name] ?? '' : master?.unit ?? '';
+    }
+    const oldAllergens = (previous?.allergen ?? '').split(/\r?\n/);
+    for (const name of (input.allergen ?? '').split(/\r?\n/).filter(Boolean)) {
+      if (!oldAllergens.includes(name) && !allergens.some((entry) => entry.name === name && entry.isActive)) {
+        throw new BadRequestException('Allergen is inactive or unavailable.');
+      }
+    }
+  }
+
+  private profileFields(input: RawMaterialUpsertInput) {
+    for (const [name, value] of Object.entries(input.nutrition ?? {})) {
+      if (
+        typeof value !== 'number' || !Number.isFinite(value) || value < 0
+      ) {
+        throw new BadRequestException(`Invalid nutrition value for ${name}.`);
+      }
+    }
+    const units: Record<string, string> = {};
+    for (const [name, unit] of Object.entries(input.nutritionUnits ?? {})) {
+      if (!Object.prototype.hasOwnProperty.call(input.nutrition ?? {}, name) || typeof unit !== 'string') {
+        throw new BadRequestException(`Invalid nutrition unit for ${name}.`);
+      }
+      if (unit.trim()) units[name] = unit.trim();
+    }
+    return {
+      ...(input.nutritionUnits != null && { nutritionUnits: units }),
+      ...(input.category != null && { category: input.category.trim() }),
+      ...(input.allergen != null && { allergen: input.allergen.trim() }),
+      ...(input.nutrition != null && { nutrition: input.nutrition }),
+    };
+  }
+
   async create(input: RawMaterialUpsertInput) {
+    await this.validateProfile(input);
     const normalizedCode = this.normalizeProductCode(input.productCode);
     const vendor = this.normalizeOptionalText(input.vendor);
     const currency = this.normalizeOptionalText(input.currency);
@@ -110,6 +162,7 @@ export class RawMaterialsService {
     const extraFields = input.extraFields;
 
     const updateFields: Record<string, unknown> = {
+      ...this.profileFields(input),
       productCode: input.productCode.trim(),
       name: input.name.trim(),
       unitOfMeasures: input.unitOfMeasures.trim(),
@@ -142,18 +195,8 @@ export class RawMaterialsService {
     if (existing) return existing;
 
     return this.rawMaterialModel.create({
-      productCode: input.productCode.trim(),
+      ...updateFields,
       productCodeNormalized: normalizedCode,
-      name: input.name.trim(),
-      unitOfMeasures: input.unitOfMeasures.trim(),
-      ...(baseUnitOfMeasures !== undefined ? { baseUnitOfMeasures } : {}),
-      ...(conversionFactor !== undefined ? { conversionFactor } : {}),
-      ...(specificConversions !== undefined ? { specificConversions } : {}),
-      ...(vendor !== undefined ? { vendor } : {}),
-      ...(currency !== undefined ? { currency } : {}),
-      ...(minimumQuantity !== undefined ? { minimumQuantity } : {}),
-      ...(price !== undefined ? { price } : {}),
-      ...(extraFields !== undefined ? { extraFields } : {}),
     });
   }
 
@@ -231,6 +274,7 @@ export class RawMaterialsService {
   async updateById(id: string, input: RawMaterialUpsertInput) {
     const item = await this.rawMaterialModel.findById(id);
     if (!item) throw new NotFoundException('Raw material not found');
+    await this.validateProfile(input, item.toObject({ flattenMaps: true }));
 
     const productCode = input.productCode.trim();
     const name = input.name.trim();
@@ -290,6 +334,7 @@ export class RawMaterialsService {
     if (input.extraFields !== undefined) {
       item.extraFields = input.extraFields;
     }
+    Object.assign(item, this.profileFields(input));
     await item.save();
 
     return item.toObject();
@@ -333,6 +378,8 @@ export class RawMaterialsService {
   }
 
   async exportExcel(search?: string) {
+    const masters = this.profileMaster ? await this.profileMaster.list('nutrition') : [];
+    const exportNames = [...new Set([...nutrientNames, ...masters.map((entry) => entry.name)])];
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Raw Materials');
     sheet.columns = [
@@ -341,13 +388,16 @@ export class RawMaterialsService {
       { header: 'Vendor', key: 'vendor', width: 35 },
       { header: 'Unit of Measures', key: 'unitOfMeasures', width: 22 },
       { header: 'Price', key: 'price', width: 20 },
+      { header: 'Category', key: 'category', width: 22 },
+      { header: 'Allergen', key: 'allergen', width: 30 },
+      ...exportNames.map((name) => ({ header: name, key: `nutrient:${name}`, width: 16 })),
     ];
     sheet.getRow(1).font = { bold: true };
     sheet.views = [{ state: 'frozen', ySplit: 1 }];
     sheet.getColumn('productCode').numFmt = '@';
     const cursor = this.rawMaterialModel
       .find(this.masterSearchFilter(search))
-      .select('productCode name vendor unitOfMeasures price')
+      .select('productCode name vendor unitOfMeasures price category allergen nutrition')
       .sort({ createdAt: -1, _id: -1 })
       .lean()
       .cursor();
@@ -359,6 +409,9 @@ export class RawMaterialsService {
           vendor: item.vendor ?? '',
           unitOfMeasures: item.unitOfMeasures,
           price: item.price ?? null,
+          category: item.category,
+          allergen: item.allergen,
+          ...Object.fromEntries(Object.entries(item.nutrition ?? {}).map(([name, value]) => [`nutrient:${name}`, value])),
         });
       }
     } finally {

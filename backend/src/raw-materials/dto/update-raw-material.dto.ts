@@ -8,9 +8,9 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { RawMaterialSpecificConversionDto } from './create-raw-material.dto';
+import { RawMaterialProfileDto, RawMaterialSpecificConversionDto } from './create-raw-material.dto';
 
-export class UpdateRawMaterialDto {
+export class UpdateRawMaterialDto extends RawMaterialProfileDto {
   @IsString()
   @IsNotEmpty()
   productCode: string;
