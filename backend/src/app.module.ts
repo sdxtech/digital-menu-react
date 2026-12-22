@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { RecipeBackupModule } from './recipe-backup/recipe-backup.module';
 import { APP_GUARD } from '@nestjs/core';
 import { MaintenanceGuard } from './auth/guards/maintenance.guard';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -35,6 +36,7 @@ import { EulaModule } from './eula/eula.module';
 
 @Module({
   imports: [
+    RecipeBackupModule,
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',

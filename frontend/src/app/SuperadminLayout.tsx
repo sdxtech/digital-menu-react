@@ -228,6 +228,11 @@ const navItems = [
       <i className={`bi bi-file-earmark-text ${className}`} aria-hidden="true" />
     ),
   },
+  {
+    label: 'Backup Configuration',
+    to: '/superadmin/backup-configuration',
+    icon: (className: string) => <i className={`bi bi-envelope-arrow-up ${className}`} aria-hidden="true" />,
+  },
 ]
 
 const SuperadminLayout = () => {
