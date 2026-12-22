@@ -107,6 +107,16 @@ const navItems = [
         ),
       },
       {
+        label: 'List of Nutrition',
+        to: '/superadmin/menu-management?tab=nutrition',
+        icon: (className: string) => <i className={`bi bi-heart-pulse ${className}`} aria-hidden="true" />,
+      },
+      {
+        label: 'List of Allergen',
+        to: '/superadmin/menu-management?tab=allergen',
+        icon: (className: string) => <i className={`bi bi-exclamation-circle ${className}`} aria-hidden="true" />,
+      },
+      {
         label: 'Categories',
         to: '/superadmin/menu-management?tab=categories',
         icon: (className: string) => (
