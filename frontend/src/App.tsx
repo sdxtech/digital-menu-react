@@ -42,6 +42,7 @@ import SuperadminMenuManagementPage, {
   RecipeCalculator,
 } from './app/SuperadminMenuManagementPage'
 import SuperadminSitesPage from './app/SuperadminSitesPage'
+import SuperadminRecipeBackupPage from './app/SuperadminRecipeBackupPage'
 import SuperadminUsersPage from './app/SuperadminUsersPage'
 import SuperadminClientManagementPage from './app/SuperadminClientManagementPage'
 import SuperadminStoreRequestExportPage from './app/SuperadminStoreRequestExportPage'
@@ -296,6 +297,8 @@ function App() {
             
             <Route path="users" element={<SuperadminUsersPage />} />
             <Route path="sites" element={<SuperadminSitesPage />} />
+            <Route path="backup-configuration" element={<SuperadminRecipeBackupPage />} />
+            <Route path="recipe-backup" element={<Navigate to="/superadmin/backup-configuration" replace />} />
             <Route path="clients" element={<SuperadminClientManagementPage />} />
             <Route path="unit-of-measures" element={<SuperadminUnitOfMeasuresPage />} />
             <Route path="menu-management" element={<SuperadminMenuManagementPage />} />
