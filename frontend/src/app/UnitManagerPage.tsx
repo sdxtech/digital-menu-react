@@ -1,3 +1,4 @@
+import IngredientSummaryAction from '../components/IngredientSummaryAction'
 import RecipeCategoryFilter from '../components/RecipeCategoryFilter'
 import LoadingTableBody from '../components/LoadingTableBody'
 import { applyProductionTableFilters } from '../lib/production-table-query'
@@ -75,6 +76,7 @@ type Recipe = {
 }
 
 type StoreRequestIngredient = {
+  editSources?: import('../lib/store-request-summary').StoreRequestSummaryIngredient['editSources']
   prodQty?: number
   prodUomCode?: string
   ingredientType?: 'IT' | 'NMP'
@@ -1965,17 +1967,18 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                     <h3 className="text-sm font-semibold text-foreground">
                                       Ingredient summary
                                     </h3>
-                                    <div className="mt-3 overflow-hidden rounded-md border border-border bg-white">
-                                      <table className="dm-table !w-full !table-fixed text-sm [&_td]:!whitespace-normal [&_th]:!whitespace-normal">
+                                    <div className="mt-3 overflow-x-auto rounded-md border border-border bg-white">
+                                      <table className="dm-table !w-full !min-w-[1280px] !table-fixed text-sm [&_td]:!whitespace-normal [&_th]:!whitespace-normal">
                                         <colgroup>
                                           <col className="w-[5%]" />
-                                          <col className="w-[12%]" />
-                                          <col className="w-[30%]" />
+                                          <col className="w-[11%]" />
+                                          <col className="w-[19%]" />
                                           <col className="w-[7%]" />
                                           <col className="w-[7%]" />
-                                          <col className="w-[18%]" />
+                                          <col className="w-[14%]" />
                                           <col className="w-[10%]" />
                                           <col className="w-[11%]" />
+                                          <col className="w-[184px]" />
                                         </colgroup>
                                         <thead className="bg-background">
                                           <tr className="text-left text-xs uppercase tracking-[0.18em] text-muted">
@@ -1994,14 +1997,14 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                             <th className="px-3 py-3 font-semibold">Price</th>
                                             <th className="px-3 py-3 font-semibold">
                                               Ingredient Cost
-                                            </th>
+                                            </th><th className="px-3 py-3 font-semibold">Action</th>
                                           </tr>
                                         </thead>
                                         <tbody>
                                           {summaryItems.length === 0 ? (
                                             <tr className="border-t border-border">
                                               <td
-                                                colSpan={8}
+                                                colSpan={9}
                                                 className="px-4 py-6 text-center text-muted"
                                               >
                                                 No ingredients available to calculate.
@@ -2009,35 +2012,37 @@ const UnitManagerPage = ({ corporateOnly = false }: { corporateOnly?: boolean })
                                             </tr>
                                           ) : (
                                             summaryItems.map((item, itemIndex) => (
-                                              <tr
-                                                key={`${item.productCode}-${item.unitOfMeasures}-${itemIndex}`}
-                                                className="border-t border-border"
-                                              >
-                                                <td className="px-3 py-3 text-muted">
-                                                  {itemIndex + 1}
-                                                </td>
-                                                <td className="break-all px-3 py-3">
-                                                  {item.productCode}
-                                                </td>
-                                                <td className="break-words px-3 py-3 font-medium">
-                                                  {item.name}
-                                                </td>
-                                                <td className="px-3 py-3">
-                                                  {formatQuantity(item.qty)}
-                                                </td>
-                                                <td className="break-words px-3 py-3">
-                                                  {formatUnitLabel(item.unitOfMeasures)}
-                                                </td>
-                                                <td className="break-words px-3 py-3">
-                                                  {item.vendor ?? '-'}
-                                                </td>
-                                                <td className="break-words px-3 py-3 font-medium">
-                                                  {formatPrice(item.price, costDigits)}
-                                                </td>
-                                                <td className="break-words px-3 py-3 font-medium">
-                                                  {formatPrice(item.ingredientCost, costDigits)}
-                                                </td>
-                                              </tr>
+                                              <IngredientSummaryAction key={`${item.productCode}-${item.unitOfMeasures}-${itemIndex}`} ingredient={item} accessToken={accessToken} onSaved={fetchPending} formatQuantity={formatQuantity}>
+                                                {({ quantityCell, actionCell }) => (
+                                                  <tr
+                                                    className="border-t border-border"
+                                                  >
+                                                    <td className="px-3 py-3 text-muted">
+                                                      {itemIndex + 1}
+                                                    </td>
+                                                    <td className="break-all px-3 py-3">
+                                                      {item.productCode}
+                                                    </td>
+                                                    <td className="break-words px-3 py-3 font-medium">
+                                                      {item.name}
+                                                    </td>
+                                                    {quantityCell}
+                                                    <td className="break-words px-3 py-3">
+                                                      {formatUnitLabel(item.unitOfMeasures)}
+                                                    </td>
+                                                    <td className="break-words px-3 py-3">
+                                                      {item.vendor ?? '-'}
+                                                    </td>
+                                                    <td className="break-words px-3 py-3 font-medium">
+                                                      {formatPrice(item.price, costDigits)}
+                                                    </td>
+                                                    <td className="break-words px-3 py-3 font-medium">
+                                                      {formatPrice(item.ingredientCost, costDigits)}
+                                                    </td>
+                                                    {actionCell}
+                                                  </tr>
+                                                )}
+                                              </IngredientSummaryAction>
                                             ))
                                           )}
                                         </tbody>

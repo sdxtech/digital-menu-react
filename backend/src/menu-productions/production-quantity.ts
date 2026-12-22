@@ -21,7 +21,25 @@ export function resolveProductionQuantity(
   ingredient: RecipeIngredient,
   multiplier: number,
   material?: MaterialConversion,
+  adjustedSrQty?: number,
 ): ProductionQuantity {
+  if (finite(adjustedSrQty)) {
+    const originalSrQty = finite(ingredient.qty) ? ingredient.qty * multiplier : 0;
+    const production = resolveProductionQuantity(ingredient, multiplier, material);
+    if (adjustedSrQty === 0 && finite(production.prodQty)) {
+      return { ...production, prodQty: 0 };
+    }
+    if (originalSrQty > 0 && finite(production.prodQty)) {
+      const prodQty = production.prodQty * (adjustedSrQty / originalSrQty);
+      return { ...production, prodQty: finite(prodQty) ? prodQty : undefined };
+    }
+    // Zero-base snapshots have no usable ratio. Resolve using their conversion.
+    return resolveProductionQuantity(
+      { ...ingredient, qty: adjustedSrQty, prodQty: undefined },
+      1,
+      material,
+    );
+  }
   const prodUomCode = unit(ingredient.prodUomCode);
   if (finite(ingredient.prodQty) && prodUomCode) {
     const prodQty = ingredient.prodQty * multiplier;

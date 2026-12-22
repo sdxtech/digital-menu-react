@@ -1,4 +1,5 @@
 import StorekeeperProductionInformation from '../components/StorekeeperProductionInformation'
+import { downloadStorekeeperSpreadsheet } from '../lib/storekeeper-excel-export'
 import type { SummaryPrintMenu } from '../lib/ingredient-summary-print'
 import { productionQuantityExportCells } from '../lib/production-quantity-export'
 import { buildIngredientSummaryExportRows } from '../lib/ingredient-summary-export'
@@ -14,7 +15,6 @@ import { getStoreRequestStatusLabel } from '../lib/status-labels'
 import { formatUnitLabel } from '../lib/unit-of-measures'
 import { useAuth } from '../lib/auth'
 import {
-  downloadSpreadsheet,
   toSpreadsheetDate,
   toSpreadsheetDecimal,
   toSpreadsheetSrQuantity,
@@ -488,12 +488,12 @@ const StorekeeperHistoryPage = () => {
       /[\\/:*?"<>|]/g,
       '-',
     )
-    downloadSpreadsheet(
+    downloadStorekeeperSpreadsheet(
       `issuance-history-${safeDate}-${safeProductionCode}.xlsx`,
       [{ name: 'Issuance History', rows }],
-      { name: 'Ingredient Summary', rows: buildIngredientSummaryExportRows([group]) },
-      undefined,
       [group],
+      undefined,
+      { name: 'Ingredient Summary', rows: buildIngredientSummaryExportRows([group]) },
     )
   }
 

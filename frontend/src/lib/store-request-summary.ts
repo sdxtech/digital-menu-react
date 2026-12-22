@@ -1,4 +1,5 @@
 export type StoreRequestSummaryIngredient = {
+  editSources?: Array<{ menuId: string; ingredientIndex: number; qty: number; version: string; pending: boolean }>
   ingredientType?: 'IT' | 'NMP'
   productCode: string
   name: string
@@ -66,6 +67,7 @@ export const aggregateStoreRequestSummary = (
     const qty = Number.isFinite(Number(item.qty)) ? Number(item.qty) : 0
     const existing = summaryMap.get(key)
     if (existing) {
+      existing.editSources = [...(existing.editSources ?? []), ...(item.editSources ?? [])]
       existing.qty += qty
       if (includeProductionUnits) {
         if (existing.prodQty != null && hasProductionQuantity && item.prodQty != null &&
@@ -106,6 +108,7 @@ export const aggregateStoreRequestSummary = (
     }
 
     summaryMap.set(key, {
+      editSources: item.editSources,
       ingredientType: isItIngredient ? 'IT' : item.ingredientType,
       productCode,
       name,
