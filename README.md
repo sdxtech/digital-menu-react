@@ -15,7 +15,7 @@ Kalau di Windows, cara paling praktis biasanya pakai script yang sudah ada di ro
 Sebelum itu:
 
 1. copy `frontend/.env.example` jadi `frontend/.env`
-2. copy `backend/.env.example` jadi `backend/.env`
+2. buat `backend/.env` secara lokal dan isi variabel backend sesuai environment kamu
 3. install dependency di `frontend` dan `backend`
 4. pastikan Docker Desktop sudah nyala
 
@@ -85,7 +85,7 @@ Backend lebih banyak karena nyambung ke database, redis, storage, dan email. Min
 - `HOSTINGER_MAIL_API_TOKEN`
 - `HOSTINGER_MAILBOX_ID` jika mailbox tidak ingin dicari otomatis dari `EMAIL_FROM`
 
-Contoh value awal sudah ada di `frontend/.env.example` dan `backend/.env.example`, jadi tinggal sesuaikan saja.
+Contoh value frontend ada di `frontend/.env.example`. File environment backend disimpan lokal dan tidak dilacak Git.
 
 ### Email notification dengan Hostinger Mail API
 
