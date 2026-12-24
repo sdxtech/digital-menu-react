@@ -12,11 +12,12 @@ type Props<T extends ProductionExportGroup> = {
   disabled: boolean
   filename: string | ((groups: T[], from: string, to: string) => string)
   buildBatch: (group: T) => SpreadsheetSheet[]
+  quantityOnly?: boolean
   getPrintGroup?: (group: T) => SummaryPrintGroup
   loadGroups?: (filters: { from: string; to: string; client: string; summaryOnly: boolean }) => Promise<{ items: T[]; total?: number; clients?: string[] }>
 }
 
-export default function ProductionBulkExportButton<T extends ProductionExportGroup>({ groups, disabled, filename, buildBatch, getPrintGroup, loadGroups }: Props<T>) {
+export default function ProductionBulkExportButton<T extends ProductionExportGroup>({ groups, disabled, filename, buildBatch, getPrintGroup, loadGroups, quantityOnly = false }: Props<T>) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   const [from, setFrom] = useState('')
@@ -49,7 +50,7 @@ export default function ProductionBulkExportButton<T extends ProductionExportGro
         setError('No production batches match the export settings.')
         return
       }
-      const sheets = buildProductionBulkSheets(batches.map(buildBatch), batches)
+      const sheets = buildProductionBulkSheets(batches.map(buildBatch), batches, quantityOnly)
       dialogRef.current?.close()
       const exportFilename = typeof filename === 'function' ? filename(batches, from, to) : filename
       const exported = await downloadSpreadsheet(exportFilename, sheets, undefined, undefined, getPrintGroup ? batches.map(getPrintGroup) : undefined)

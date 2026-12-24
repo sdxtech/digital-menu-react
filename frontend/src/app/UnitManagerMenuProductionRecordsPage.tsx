@@ -785,7 +785,7 @@ const UnitManagerMenuProductionRecordsPage = ({
       })
     })
 
-    const summaryRows = buildMprIngredientSummaryRows([group])
+    const summaryRows = buildMprIngredientSummaryRows([group], false, hideFulfillmentColumns)
 
     const firstMenu = group.items[0]
     const recordStatus = getGroupRecordStatus(group, includePending)
@@ -992,6 +992,7 @@ const UnitManagerMenuProductionRecordsPage = ({
                   return storekeeperBulkFilename(from || dates[0], to || dates[dates.length - 1])
                 }}
                 buildBatch={buildRecordSheets}
+                quantityOnly={hideFulfillmentColumns}
                 getPrintGroup={(group) => group}
               />
             </div>

@@ -24,11 +24,12 @@ export const filterProductionExportGroups = <T extends ProductionExportGroup>(
 export const buildProductionBulkSheets = (
   batches: SpreadsheetSheet[][],
   groups?: ProductionExportGroup[],
+  quantityOnly = false,
 ): SpreadsheetSheet[] => {
   if (!batches.length) return []
   const sheets = batches[0].map((sheet, sheetIndex) => {
     if (sheet.name === 'Ingredient Summary' && groups) {
-      const rows = buildMprIngredientSummaryRows(groups, true)
+      const rows = buildMprIngredientSummaryRows(groups, true, quantityOnly)
       if (rows.length > 1_048_576) {
         throw new Error('Too many rows for an Excel worksheet. Narrow the export filters.')
       }
