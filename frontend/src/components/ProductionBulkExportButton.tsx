@@ -5,16 +5,18 @@ import {
   type ProductionExportGroup,
 } from '../lib/production-bulk-export'
 import { downloadSpreadsheet, type SpreadsheetSheet } from '../lib/spreadsheet-export'
+import type { SummaryPrintGroup } from '../lib/ingredient-summary-print'
 
 type Props<T extends ProductionExportGroup> = {
   groups: T[]
   disabled: boolean
-  filename: string
+  filename: string | ((groups: T[], from: string, to: string) => string)
   buildBatch: (group: T) => SpreadsheetSheet[]
+  getPrintGroup?: (group: T) => SummaryPrintGroup
   loadGroups?: (filters: { from: string; to: string; client: string; summaryOnly: boolean }) => Promise<{ items: T[]; total?: number; clients?: string[] }>
 }
 
-export default function ProductionBulkExportButton<T extends ProductionExportGroup>({ groups, disabled, filename, buildBatch, loadGroups }: Props<T>) {
+export default function ProductionBulkExportButton<T extends ProductionExportGroup>({ groups, disabled, filename, buildBatch, getPrintGroup, loadGroups }: Props<T>) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const id = useId()
   const [from, setFrom] = useState('')
@@ -49,7 +51,8 @@ export default function ProductionBulkExportButton<T extends ProductionExportGro
       }
       const sheets = buildProductionBulkSheets(batches.map(buildBatch), batches)
       dialogRef.current?.close()
-      const exported = await downloadSpreadsheet(filename, sheets)
+      const exportFilename = typeof filename === 'function' ? filename(batches, from, to) : filename
+      const exported = await downloadSpreadsheet(exportFilename, sheets, undefined, undefined, getPrintGroup ? batches.map(getPrintGroup) : undefined)
       if (!exported) dialogRef.current?.showModal()
     } catch {
       if (!dialogRef.current?.open) dialogRef.current?.showModal()
