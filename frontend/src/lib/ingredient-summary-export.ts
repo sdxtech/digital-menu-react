@@ -88,7 +88,17 @@ export const buildIngredientSummaryExportRows = (
 export const buildMprIngredientSummaryRows = (
   groups: SummaryExportGroup[],
   acrossGroups = false,
+  quantityOnly = false,
 ): SpreadsheetCell[][] => {
+  if (quantityOnly) {
+    const [headers, ...rows] = buildQuantitySummaryRows(groups, acrossGroups)
+    return [headers, ...rows.map(row => row.map((cell, index) => {
+      if ((index === 4 || index === 6) && typeof cell === 'object' && cell !== null && 'value' in cell) {
+        return toSpreadsheetSrQuantity(cell.value)
+      }
+      return cell
+    }))]
+  }
   if (!groups.some(group => group.items.some(menu => menu.costCalculationVersion === 2))) {
     return buildIngredientSummaryExportRows(groups, acrossGroups)
   }
