@@ -12,6 +12,10 @@ import { Transform, Type } from 'class-transformer';
 
 export class ListMenuProductionsQueryDto {
   @IsOptional()
+  @IsIn(['finance-review', 'sales-input', 'pending', 'requested', 'rejected', 'fulfilled', 'cancelled', 'returned-sales'])
+  batchStatus?: string;
+
+  @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
     value === 'true' ? true : value === 'false' ? false : value,
   )

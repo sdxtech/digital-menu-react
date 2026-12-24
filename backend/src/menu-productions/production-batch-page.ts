@@ -48,6 +48,7 @@ export function productionBatchPagePipeline(
     ],
   };
   const matches: Record<string, unknown>[] = [];
+  if (query.batchStatus) matches.push({ batchStatus: query.batchStatus });
   if (query.view === 'approval' && query.approvalStatus === 'pending')
     matches.push({
       $or: [{ approvalStatuses: 'pending' }, { salesApprovalPending: 1 }],
@@ -209,6 +210,14 @@ export function productionBatchPagePipeline(
           : {}),
         ...(drafts ? { updatedAt: { $max: '$updatedAt' } } : {}),
         clients: { $addToSet: trim('clientName') },
+        ...(query.batchStatus ? {
+          batchMenus: { $push: {
+            approval: '$approvalStatus', store: '$storeRequestStatus',
+            sales: '$salesApprovalStatus', salesInput: trim('salesInputBy'),
+            returned: trim('salesRejectionReason'), required: '$financeApprovalRequired',
+            cost: '$financeCostStatus', financeSales: '$financeSalesStatus',
+          } },
+        } : {}),
         ...(query.financeApprovalStatus
           ? {
               financeRequiredCount: {
@@ -450,6 +459,34 @@ export function productionBatchPagePipeline(
           } as PipelineStage,
         ]
       : []),
+    ...(query.batchStatus ? [{ $addFields: { batchStatus: {
+      $switch: {
+        branches: [
+          { case: { $anyElementTrue: { $map: { input: '$batchMenus', as: 'm', in: { $ne: ['$$m.returned', ''] } } } }, then: 'returned-sales' },
+          ...(['cancelled', 'fulfilled'] as const).map(status => ({
+            case: { $in: [status, '$storeStatuses'] }, then: status,
+          })),
+          { case: { $in: ['rejected', '$approvalStatuses'] }, then: 'rejected' },
+          { case: { $eq: ['$approvedRequested', 1] }, then: 'requested' },
+          { case: { $and: [
+            { $eq: ['$approvalStatuses', ['approved']] },
+            { $anyElementTrue: { $map: { input: '$batchMenus', as: 'm', in:
+              { $in: ['$$m.sales', ['pending', 'rejected']] },
+            } } },
+          ] }, then: 'pending' },
+          { case: { $and: [
+            { $eq: ['$approvalStatuses', ['approved']] },
+            { $anyElementTrue: { $map: { input: '$batchMenus', as: 'm', in: { $and: [
+              { $eq: ['$$m.required', true] },
+              { $or: [{ $ne: ['$$m.cost', 'approved'] }, { $ne: ['$$m.financeSales', 'approved'] }] },
+            ] } } } },
+          ] }, then: 'finance-review' },
+          { case: { $in: ['pending', '$approvalStatuses'] }, then: {
+            $cond: [{ $anyElementTrue: { $map: { input: '$batchMenus', as: 'm', in: { $ne: ['$$m.salesInput', ''] } } } }, 'pending', 'sales-input'],
+          } },
+        ], default: '',
+      },
+    } } } as PipelineStage] : []),
     ...(matches.length ? [{ $match: { $and: matches } } as PipelineStage] : []),
     {
       $facet: {

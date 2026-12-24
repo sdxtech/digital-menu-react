@@ -3,6 +3,7 @@ import LoadingTableBody from '../components/LoadingTableBody'
 import { applyProductionTableFilters } from '../lib/production-table-query'
 import { getFinanceBatchStatus, getUmBatchStatus } from '../lib/production-batch-status'
 import ProductionBulkExportButton from '../components/ProductionBulkExportButton'
+import { storekeeperRequestFilename, storekeeperBulkFilename } from '../lib/storekeeper-excel-export'
 import PageHeading from '../components/PageHeading'
 import ProductionInformation from '../components/ProductionInformation'
 import MenuProductionSalesActions from '../components/MenuProductionSalesActions'
@@ -77,6 +78,7 @@ type StoreRequestFulfillment = {
 }
 
 type StoreRequestMenu = {
+  createdByName?: string
   id: string
   productionCode?: string
   submittedByName?: string
@@ -115,6 +117,7 @@ type StoreRequestMenu = {
 }
 
 type StoreRequestGroup = {
+  siteName?: string
   site?: string
   date: string
   productionCode?: string
@@ -442,6 +445,7 @@ const UnitManagerMenuProductionRecordsPage = ({
   const [createdDateTo, setCreatedDateTo] = useState('')
   const [clientName, setClientName] = useState('')
   const [financeApprovalStatus, setFinanceApprovalStatus] = useState('')
+  const [batchStatus, setBatchStatus] = useState('')
   const [dateSort, setDateSort] = useState('production-desc')
   const [recordTotal, setRecordTotal] = useState(0)
   const [recordClients, setRecordClients] = useState<string[]>([])
@@ -475,6 +479,7 @@ const UnitManagerMenuProductionRecordsPage = ({
       const params = new URLSearchParams({ page: String(page), limit: String(RECORD_ITEMS_PER_PAGE), view: includePending ? 'records-all' : 'records' })
       applyProductionTableFilters(params, { productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort })
       if (showFinanceStatus && financeApprovalStatus) params.set('financeApprovalStatus', financeApprovalStatus)
+      if (batchStatus) params.set('batchStatus', batchStatus)
       if (enableSiteSelection) params.set('site', selectedSite)
       const query = params.toString()
       const data = await apiFetch<{ items: StoreRequestGroup[]; total: number; clients: string[] }>(
@@ -506,7 +511,7 @@ const UnitManagerMenuProductionRecordsPage = ({
     } finally {
       if (requestId === recordsRequestId.current && !signal?.aborted) setLoading(false)
     }
-  }, [accessToken, enableSiteSelection, includePending, selectedSite, page, productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort, financeApprovalStatus, showFinanceStatus])
+  }, [accessToken, enableSiteSelection, includePending, selectedSite, page, productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort, financeApprovalStatus, showFinanceStatus, batchStatus])
 
   const handleDeleteMpr = async () => {
     if (!accessToken || !canDeleteMpr || !deleteTarget || deleting) return
@@ -553,7 +558,7 @@ const UnitManagerMenuProductionRecordsPage = ({
   useEffect(() => {
     setPage(1)
     setExpandedGroups([])
-  }, [selectedSite, productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort, financeApprovalStatus])
+  }, [selectedSite, productionDateFrom, productionDateTo, createdDateFrom, createdDateTo, clientName, dateSort, financeApprovalStatus, batchStatus])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -824,11 +829,12 @@ const UnitManagerMenuProductionRecordsPage = ({
   }
 
   const handleExportRecordGroup = (group: StoreRequestGroup) => {
-    const safeDate = group.date.replace(/[\\/:*?"<>|]/g, '-')
-    const safeProductionCode = (group.productionCode ?? 'no-code').replace(/[\\/:*?"<>|]/g, '-')
     return downloadSpreadsheet(
-      `menu-production-record-${safeDate}-${safeProductionCode}.xlsx`,
+      storekeeperRequestFilename(group.date),
       buildRecordSheets(group),
+      undefined,
+      undefined,
+      [group],
     )
   }
 
@@ -939,6 +945,18 @@ const UnitManagerMenuProductionRecordsPage = ({
                 }}
                 onSort={(direction) => setDateSort(`created-${direction}`)}
               />
+              <select
+                aria-label="Batch Status"
+                value={batchStatus}
+                onChange={(event) => setBatchStatus(event.target.value)}
+                className="h-10 rounded-lg border border-border bg-white px-3 text-xs font-medium text-primary shadow-sm"
+              >
+                <option value="">All batch statuses</option>
+                {(['finance-review', 'sales-input', 'pending', 'requested', 'rejected', 'fulfilled', 'cancelled'] as const).map((status) => (
+                  <option key={status} value={status}>{getRecordStatusLabel(status)}</option>
+                ))}
+                <option value="returned-sales">Returned to Admin Sales</option>
+              </select>
               <button
                 type="button"
                 onClick={() => {
@@ -948,6 +966,7 @@ const UnitManagerMenuProductionRecordsPage = ({
                   setCreatedDateTo('')
                   setClientName('')
                   setFinanceApprovalStatus('')
+                  setBatchStatus('')
                   setDateSort('production-desc')
                 }}
                 className="h-10 rounded-lg border border-primary bg-primary px-3 py-2 text-xs font-medium text-white hover:bg-primary/90"
@@ -962,13 +981,18 @@ const UnitManagerMenuProductionRecordsPage = ({
                   if (to) params.set('endDate', to)
                   if (client) params.set('clientName', client)
                   if (showFinanceStatus && financeApprovalStatus) params.set('financeApprovalStatus', financeApprovalStatus)
+                  if (batchStatus) params.set('batchStatus', batchStatus)
                   if (summaryOnly) params.set('summaryOnly', 'true')
                   if (enableSiteSelection) params.set('site', selectedSite)
                   return apiFetch<{ items: StoreRequestGroup[]; total: number; clients: string[] }>(`/menu-productions/store-requests?${params}`, undefined, accessToken ?? undefined)
                 }}
                 disabled={loading || Boolean(error)}
-                filename="menu-production-records-bulk.xlsx"
+                filename={(groups, from, to) => {
+                  const dates = groups.map((group) => group.date).sort()
+                  return storekeeperBulkFilename(from || dates[0], to || dates[dates.length - 1])
+                }}
                 buildBatch={buildRecordSheets}
+                getPrintGroup={(group) => group}
               />
             </div>
             {financeSiteError ? <p role="alert" className="text-sm text-danger">{financeSiteError}</p> : null}

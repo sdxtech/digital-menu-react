@@ -9,6 +9,22 @@ import {
 import { ListMenuProductionsQueryDto } from './dto/list-menu-productions.query.dto';
 
 describe('Production table pagination', () => {
+  it('filters batch statuses before pagination, totals, and export summaries', async () => {
+    for (const summaryOnly of [false, true]) {
+      const pipeline = productionBatchPagePipeline({}, {
+        view: 'records', batchStatus: 'requested', page: 2, limit: 10, summaryOnly,
+      });
+      const matchIndex = pipeline.findIndex(stage => '$match' in stage &&
+        JSON.stringify(stage).includes('"batchStatus":"requested"'));
+      const facetIndex = pipeline.findIndex(stage => '$facet' in stage);
+      expect(matchIndex).toBeGreaterThan(0);
+      expect(matchIndex).toBeLessThan(facetIndex);
+    }
+    const invalid = plainToInstance(ListMenuProductionsQueryDto, { batchStatus: 'unknown' });
+    expect((await validate(invalid)).some(error => error.property === 'batchStatus')).toBe(true);
+    const valid = plainToInstance(ListMenuProductionsQueryDto, { batchStatus: 'finance-review' });
+    expect(await validate(valid)).toEqual([]);
+  });
   const recipeId = new Types.ObjectId();
   const ids = [new Types.ObjectId(), new Types.ObjectId()];
   const menus = ids.map((_id) => ({
