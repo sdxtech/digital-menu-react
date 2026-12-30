@@ -223,7 +223,7 @@ export class RecipeBackupService implements OnModuleInit, OnModuleDestroy {
             chunk: Recipe[],
             suffix: string,
           ): Promise<void> => {
-            const content = await backupWorkbook(chunk);
+            const content = await backupWorkbook(chunk, site.name);
             if (content.length > 3 * 1024 * 1024) {
               if (chunk.length === 1)
                 throw new Error(
@@ -281,23 +281,23 @@ export class RecipeBackupService implements OnModuleInit, OnModuleDestroy {
         connectionTimeout: 30000,
         socketTimeout: 60000,
       });
+      const attachments: { filename: string; content: Buffer }[] = [];
       for await (const part of this.parts
         .find({ date, sent: false })
         .sort({ index: 1 })
         .cursor()) {
-        await transport.sendMail({
-          from: this.config.getOrThrow<string>('BACKUP_SMTP_FROM'),
-          to: run.email,
-          subject: `SPICES Recipe Backup ${displayDate} (${part.index}/${run.partCount})`,
-          text: `Recipe backup ${displayDate}${target ? ' (manual)' : ' (scheduled, WIB)'}\n${run.summary}\nPart ${part.index}/${run.partCount}`,
-          messageId: `<recipe-backup-${date}-${part.index}@spices.local>`,
-          attachments: part.filename
-            ? [{ filename: part.filename, content: part.content }]
-            : [],
-        });
-        part.sent = true;
-        await part.save();
+        if (part.filename) {
+          attachments.push({ filename: part.filename, content: part.content });
+        }
       }
+      await transport.sendMail({
+        from: this.config.getOrThrow<string>('BACKUP_SMTP_FROM'),
+        to: run.email,
+        subject: `SPICES Recipe Backup ${displayDate}`,
+        text: `Berikut merupakan backup recipe dari SPICES.\nTanggal backup: ${displayDate}\nTotal recipe yang dibackup: ${run.recipeCount ?? 0}\n\n${attachments.length ? 'File Excel backup terlampir pada email ini.' : 'Tidak ada recipe yang tersedia untuk dibackup.'}`,
+        messageId: `<recipe-backup-${date}@spices.local>`,
+        attachments,
+      });
       run.status = 'sent';
       await run.save();
       await this.parts.deleteMany({ date });
