@@ -1901,7 +1901,7 @@ export class RecipesService implements OnModuleInit {
         this.normalizeLabel(
           this.cellToText(worksheet.getCell(row, 1).value),
         ) === 'recipe name' &&
-        [3, 10, 11].some((col) =>
+        [3, 4, 10, 11, 12].some((col) =>
           ['base pax', 'prod qty', 'prod uom'].includes(
             this.normalizeLabel(
               this.cellToText(worksheet.getCell(row, col).value),
@@ -1953,7 +1953,15 @@ export class RecipesService implements OnModuleInit {
       'prod uom',
     ];
     for (const [index, headerRow] of headers.entries()) {
-      for (const [column, label] of expectedHeaders.entries()) {
+      const hasSite =
+        this.normalizeLabel(
+          this.cellToText(worksheet.getCell(headerRow, 2).value),
+        ) === 'site';
+      const offset = hasSite ? 1 : 0;
+      const labels = hasSite
+        ? [expectedHeaders[0], 'site', ...expectedHeaders.slice(1)]
+        : expectedHeaders;
+      for (const [column, label] of labels.entries()) {
         const actual = this.normalizeLabel(
           this.cellToText(worksheet.getCell(headerRow, column + 1).value),
         );
@@ -1966,15 +1974,16 @@ export class RecipesService implements OnModuleInit {
       const endRow = (headers[index + 1] ?? worksheet.rowCount + 1) - 1;
       const firstRow = headerRow + 1;
       const text = (row: number, column: number) =>
-        this.cellToText(worksheet.getCell(row, column).value);
+        this.cellToText(
+          worksheet.getCell(row, column + (column > 1 ? offset : 0)).value,
+        );
+      const number = (row: number, column: number) =>
+        this.cellToNumber(worksheet.getCell(row, column + offset).value);
       const record: ImportRecipeRecord = {
         name: text(firstRow, 1),
         category: text(firstRow, 2),
-        portionSize:
-          this.cellToNumber(worksheet.getCell(firstRow, 3).value) ?? 0,
-        targetFoodCostPercentage: this.cellToNumber(
-          worksheet.getCell(firstRow, 4).value,
-        ),
+        portionSize: number(firstRow, 3) ?? 0,
+        targetFoodCostPercentage: number(firstRow, 4),
         description: text(firstRow, 5),
         cookingMethod: [],
         ingredients: [],
@@ -1992,7 +2001,7 @@ export class RecipesService implements OnModuleInit {
         if (readingMethod) {
           const instruction = text(row, 9);
           if (!instruction) continue;
-          const step = this.cellToNumber(worksheet.getCell(row, 8).value);
+          const step = number(row, 8);
           if (
             step === undefined ||
             !Number.isInteger(step) ||
@@ -2017,7 +2026,7 @@ export class RecipesService implements OnModuleInit {
           ingredientType: type === 'NMP' ? 'NMP' : 'IT',
           productCode: text(row, 8),
           name: text(row, 9),
-          prodQty: this.cellToNumber(worksheet.getCell(row, 10).value),
+          prodQty: number(row, 10),
           prodUomCode: this.normalizeUomCode(text(row, 11)),
         });
       }
