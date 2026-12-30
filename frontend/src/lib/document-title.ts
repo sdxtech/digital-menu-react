@@ -352,6 +352,14 @@ const titleMatchers: TitleMatcher[] = [
     getPageTitle: () => 'Store Request Export',
   },
   {
+    path: '/superadmin/backup-configuration',
+    getPageTitle: () => 'Back Up Configuration',
+  },
+  {
+    path: '/superadmin/recipe-backup',
+    getPageTitle: () => 'Back Up Configuration',
+  },
+  {
     path: '/superadmin/audit-logs',
     getPageTitle: () => 'Audit Log',
   },
